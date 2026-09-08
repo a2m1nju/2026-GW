@@ -20,8 +20,10 @@ but WITHOUT ANY WARRANTY.
 
 Renderer *g_Renderer = NULL;
 
-const int WINDOW_W = 800;
-const int WINDOW_H = 600;
+const int WINDOW_W = 1200;
+const int WINDOW_H = 900;
+const float WORLD_W = 800.0f;
+const float WORLD_H = 600.0f;
 float playerX = 400.0f;
 float playerY = 285.0f;
 float oxygen = 100.0f;
@@ -146,7 +148,7 @@ void Rect(float x, float y, float size, float r, float g, float b, float a = 1.0
 	BindSceneTarget();
 	// Gameplay coordinates use a top-left origin; the renderer receives
 	// pixel offsets from the centre of the OpenGL viewport.
-	g_Renderer->DrawSolidRect(x - WINDOW_W * 0.5f, WINDOW_H * 0.5f - y, 0, size, r, g, b, a);
+	g_Renderer->DrawSolidRect(x - WORLD_W * 0.5f, WORLD_H * 0.5f - y, 0, size, r, g, b, a);
 }
 
 void DrawText(float x, float y, const std::string& text, void* font = GLUT_BITMAP_HELVETICA_18)
@@ -154,32 +156,48 @@ void DrawText(float x, float y, const std::string& text, void* font = GLUT_BITMA
 	BindSceneTarget();
 	glUseProgram(0);
 	glColor3f(1.0f, 1.0f, 1.0f);
-	glWindowPos2f(x, WINDOW_H - y);
+	glWindowPos2f(x * WINDOW_W / WORLD_W, WINDOW_H - y * WINDOW_H / WORLD_H);
 	for (char c : text) glutBitmapCharacter(font, c);
 }
 
 void DrawFish(const Fish& f, bool found)
 {
 	if (found) return;
-	// Chunky, toy-like fish body, tail, eye and fin.
-	Rect(f.x, f.y, 44, f.r, f.g, f.b);
-	Rect(f.x - 30, f.y, 25, f.r * .82f, f.g * .82f, f.b * .82f);
-	Rect(f.x + 25, f.y + 18, 18, f.r * .9f, f.g * .9f, f.b * .9f);
-	Rect(f.x + 16, f.y + 6, 9, 0.08f, 0.16f, 0.28f);
-	Rect(f.x + 16, f.y + 6, 3, 1.0f, 1.0f, 1.0f);
+	// Layered pixel fish: outlined body, tail, fin, stripes and a bright eye.
+	Rect(f.x, f.y, 50, .06f, .15f, .24f);
+	Rect(f.x, f.y, 42, f.r, f.g, f.b);
+	Rect(f.x - 31, f.y, 28, .06f, .15f, .24f);
+	Rect(f.x - 31, f.y, 20, f.r * .78f, f.g * .78f, f.b * .78f);
+	Rect(f.x + 25, f.y + 18, 20, .06f, .15f, .24f);
+	Rect(f.x + 25, f.y + 18, 13, f.r * .88f, f.g * .88f, f.b * .88f);
+	Rect(f.x - 5, f.y - 21, 8, 1.0f, .90f, .58f);
+	Rect(f.x - 5, f.y + 21, 8, 1.0f, .90f, .58f);
+	Rect(f.x + 16, f.y + 6, 11, .04f, .10f, .18f);
+	Rect(f.x + 16, f.y + 6, 5, 1.0f, 1.0f, 1.0f);
+	Rect(f.x - 8, f.y, 5, 1.0f, .92f, .72f);
 	DrawText(f.x - 42, f.y - 39, "PHOTO TARGET", GLUT_BITMAP_HELVETICA_12);
 }
 
 void DrawSubmarine()
 {
-	// A cute yellow mini-sub with a glass dome and tiny periscope.
-	Rect(playerX, playerY, 58, 1.00f, .77f, .20f);
-	Rect(playerX, playerY + 25, 33, .34f, .82f, .95f);
-	Rect(playerX, playerY + 25, 20, .67f, .94f, 1.00f);
-	Rect(playerX + 38, playerY, 18, .94f, .45f, .20f);
-	Rect(playerX - 37, playerY, 18, .94f, .45f, .20f);
-	Rect(playerX, playerY + 52, 9, .95f, .90f, .62f);
-	Rect(playerX + 12, playerY + 60, 18, .95f, .90f, .62f);
+	// More detailed pixel submarine: outline, hull, porthole, propeller and periscope.
+	Rect(playerX, playerY, 68, .05f, .13f, .23f);
+	Rect(playerX, playerY, 58, 1.00f, .72f, .16f);
+	Rect(playerX, playerY + 27, 39, .05f, .13f, .23f);
+	Rect(playerX, playerY + 27, 31, .30f, .80f, .95f);
+	Rect(playerX, playerY + 27, 22, .66f, .94f, 1.00f);
+	Rect(playerX + 10, playerY + 20, 8, .86f, .98f, 1.00f);
+	Rect(playerX + 41, playerY, 22, .05f, .13f, .23f);
+	Rect(playerX + 41, playerY, 15, .94f, .41f, .16f);
+	Rect(playerX - 41, playerY, 22, .05f, .13f, .23f);
+	Rect(playerX - 41, playerY, 15, .94f, .41f, .16f);
+	Rect(playerX - 54, playerY, 10, .58f, .78f, .86f);
+	Rect(playerX - 61, playerY - 8, 7, .58f, .78f, .86f);
+	Rect(playerX - 61, playerY + 8, 7, .58f, .78f, .86f);
+	Rect(playerX, playerY + 53, 11, .05f, .13f, .23f);
+	Rect(playerX, playerY + 53, 7, .95f, .90f, .62f);
+	Rect(playerX + 14, playerY + 63, 20, .05f, .13f, .23f);
+	Rect(playerX + 14, playerY + 63, 13, .95f, .90f, .62f);
 }
 
 void DrawCoral(float x, float y, float r, float g, float b)
@@ -382,7 +400,7 @@ int main(int argc, char **argv)
 	}
 
 	// Initialize Renderer
-	g_Renderer = new Renderer(WINDOW_W, WINDOW_H);
+	g_Renderer = new Renderer(static_cast<int>(WORLD_W), static_cast<int>(WORLD_H));
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	InitializePostProcess();
