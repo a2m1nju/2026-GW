@@ -31,6 +31,7 @@ int lastTick = 0;
 float photoFlashRemaining = 0.0f;
 std::string lastDiscovery;
 bool screenshotSaved = false;
+float gameTimeSeconds = 0.0f;
 
 struct Fish { float x, y; float r, g, b; const char* name; };
 Fish fish[3] = {
@@ -38,6 +39,13 @@ Fish fish[3] = {
 	{ 610.0f, 175.0f, 0.98f, 0.82f, 0.24f, "Sunny Tang" },
 	{ 535.0f, 410.0f, 0.72f, 0.47f, 0.95f, "Moon Jelly" }
 };
+
+void GetFishPosition(int index, float* x, float* y)
+{
+	float phase = static_cast<float>(index) * 1.9f;
+	*x = fish[index].x + sinf(gameTimeSeconds * (0.85f + index * 0.12f) + phase) * 58.0f;
+	*y = fish[index].y + sinf(gameTimeSeconds * 1.8f + phase) * 12.0f;
+}
 
 void Rect(float x, float y, float size, float r, float g, float b, float a = 1.0f)
 {
@@ -87,6 +95,22 @@ void DrawCoral(float x, float y, float r, float g, float b)
 	Rect(x + 26, y + 48, 8, r, g, b);
 }
 
+void DrawWaterAnimation()
+{
+	// Small drifting particles make the water feel alive without hiding targets.
+	for (int i = 0; i < 14; ++i) {
+		float phase = static_cast<float>(i) * 0.83f;
+		float x = fmodf(36.0f + i * 57.0f + gameTimeSeconds * (14.0f + i % 3 * 5.0f), 730.0f) + 30.0f;
+		float y = 180.0f + (i % 7) * 52.0f + sinf(gameTimeSeconds * 1.5f + phase) * 16.0f;
+		Rect(x, y, 5.0f, .62f, .92f, 1.0f, .55f);
+	}
+	for (int i = 0; i < 5; ++i) {
+		float x = 110.0f + i * 150.0f + sinf(gameTimeSeconds + i) * 18.0f;
+		float y = 510.0f - fmodf(gameTimeSeconds * 28.0f + i * 91.0f, 260.0f);
+		Rect(x, y, 8.0f, .72f, .96f, 1.0f, .70f);
+	}
+}
+
 void SavePrototypePreview()
 {
 	if (screenshotSaved) return;
@@ -128,6 +152,7 @@ void RenderScene(void)
 	Rect(380, 410, 120, .07f, .34f, .54f, .35f);
 	Rect(680, 360, 150, .08f, .38f, .57f, .35f);
 	Rect(400, 560, 800, .12f, .43f, .43f);
+	DrawWaterAnimation();
 	DrawCoral(85, 530, .96f, .39f, .43f);
 	DrawCoral(710, 520, .95f, .54f, .20f);
 	DrawCoral(650, 545, .53f, .31f, .71f);
@@ -135,7 +160,11 @@ void RenderScene(void)
 	Rect(710, 300, 6, .72f, .94f, 1.0f, .7f);
 	Rect(280, 155, 5, .72f, .94f, 1.0f, .7f);
 
-	for (int i = 0; i < 3; ++i) DrawFish(fish[i], fishFound[i]);
+	for (int i = 0; i < 3; ++i) {
+		Fish swimmingFish = fish[i];
+		GetFishPosition(i, &swimmingFish.x, &swimmingFish.y);
+		DrawFish(swimmingFish, fishFound[i]);
+	}
 	DrawSubmarine();
 	if (photoFlashRemaining > 0.0f) {
 		// A brief camera flash, then a viewfinder around the submarine.
@@ -160,8 +189,10 @@ void RenderScene(void)
 	DrawText(24, 68, hud.str(), GLUT_BITMAP_HELVETICA_12);
 	DrawText(24, 94, "Move: WASD / Arrow keys     Photograph: SPACE", GLUT_BITMAP_HELVETICA_12);
 	for (int i = 0; i < 3; ++i) {
-		float dx = playerX - fish[i].x;
-		float dy = playerY - fish[i].y;
+		float fishX, fishY;
+		GetFishPosition(i, &fishX, &fishY);
+		float dx = playerX - fishX;
+		float dy = playerY - fishY;
 		if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f)
 			DrawText(275, 145, "SPACE - TAKE A PHOTO!", GLUT_BITMAP_HELVETICA_18);
 	}
@@ -176,6 +207,7 @@ void Idle(void)
 	int now = glutGet(GLUT_ELAPSED_TIME);
 	if (lastTick != 0) {
 		float elapsedSeconds = (now - lastTick) * 0.001f;
+		gameTimeSeconds += elapsedSeconds;
 		oxygen -= elapsedSeconds * 1.8f;
 		photoFlashRemaining -= elapsedSeconds;
 		if (photoFlashRemaining < 0.0f) photoFlashRemaining = 0.0f;
@@ -203,8 +235,10 @@ void KeyInput(unsigned char key, int x, int y)
 	if (key == 'd' || key == 'D') playerX += speed;
 	if (key == ' ') {
 		for (int i = 0; i < 3; ++i) {
-			float dx = playerX - fish[i].x;
-			float dy = playerY - fish[i].y;
+			float fishX, fishY;
+			GetFishPosition(i, &fishX, &fishY);
+			float dx = playerX - fishX;
+			float dy = playerY - fishY;
 			if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f) {
 				fishFound[i] = true;
 				score++;
