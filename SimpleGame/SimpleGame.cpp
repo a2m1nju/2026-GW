@@ -28,6 +28,8 @@ float oxygen = 100.0f;
 int score = 0;
 bool fishFound[3] = { false, false, false };
 int lastTick = 0;
+float photoFlashRemaining = 0.0f;
+std::string lastDiscovery;
 bool screenshotSaved = false;
 
 struct Fish { float x, y; float r, g, b; const char* name; };
@@ -135,6 +137,15 @@ void RenderScene(void)
 
 	for (int i = 0; i < 3; ++i) DrawFish(fish[i], fishFound[i]);
 	DrawSubmarine();
+	if (photoFlashRemaining > 0.0f) {
+		// A brief camera flash, then a viewfinder around the submarine.
+		Rect(400, 300, 800, 1.0f, 1.0f, 1.0f, 0.20f);
+		Rect(playerX - 48, playerY - 48, 12, 1.0f, 1.0f, 1.0f);
+		Rect(playerX + 48, playerY - 48, 12, 1.0f, 1.0f, 1.0f);
+		Rect(playerX - 48, playerY + 48, 12, 1.0f, 1.0f, 1.0f);
+		Rect(playerX + 48, playerY + 48, 12, 1.0f, 1.0f, 1.0f);
+		DrawText(playerX - 78, playerY - 76, "CLICK! " + lastDiscovery + " SAVED", GLUT_BITMAP_HELVETICA_12);
+	}
 
 	// Compact HUD: small square segments avoid covering the exploration area.
 	for (int i = 0; i < 10; ++i) {
@@ -164,7 +175,10 @@ void Idle(void)
 {
 	int now = glutGet(GLUT_ELAPSED_TIME);
 	if (lastTick != 0) {
-		oxygen -= (now - lastTick) * 0.0018f;
+		float elapsedSeconds = (now - lastTick) * 0.001f;
+		oxygen -= elapsedSeconds * 1.8f;
+		photoFlashRemaining -= elapsedSeconds;
+		if (photoFlashRemaining < 0.0f) photoFlashRemaining = 0.0f;
 		if (oxygen <= 0.0f) {
 			oxygen = 100.0f;
 			playerX = 400.0f;
@@ -194,6 +208,8 @@ void KeyInput(unsigned char key, int x, int y)
 			if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f) {
 				fishFound[i] = true;
 				score++;
+				lastDiscovery = fish[i].name;
+				photoFlashRemaining = 0.45f;
 				oxygen = (oxygen + 12.0f > 100.0f) ? 100.0f : oxygen + 12.0f;
 			}
 		}
@@ -232,6 +248,8 @@ int main(int argc, char **argv)
 
 	// Initialize Renderer
 	g_Renderer = new Renderer(WINDOW_W, WINDOW_H);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	if (!g_Renderer->IsInitialized())
 	{
 		std::cout << "Renderer could not be initialized.. \n";
