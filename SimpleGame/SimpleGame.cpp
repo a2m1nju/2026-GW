@@ -14,22 +14,164 @@ but WITHOUT ANY WARRANTY.
 #include "Dependencies\freeglut.h"
 
 #include "Renderer.h"
+#include <cmath>
+#include <sstream>
+#include <vector>
 
 Renderer *g_Renderer = NULL;
 
+const int WINDOW_W = 800;
+const int WINDOW_H = 600;
+float playerX = 400.0f;
+float playerY = 285.0f;
+float oxygen = 100.0f;
+int score = 0;
+bool fishFound[3] = { false, false, false };
+int lastTick = 0;
+bool screenshotSaved = false;
+
+struct Fish { float x, y; float r, g, b; const char* name; };
+Fish fish[3] = {
+	{ 180.0f, 210.0f, 1.00f, 0.57f, 0.32f, "Clownfish" },
+	{ 610.0f, 175.0f, 0.98f, 0.82f, 0.24f, "Sunny Tang" },
+	{ 535.0f, 410.0f, 0.72f, 0.47f, 0.95f, "Moon Jelly" }
+};
+
+void Rect(float x, float y, float size, float r, float g, float b, float a = 1.0f)
+{
+	// Gameplay coordinates use a top-left origin; the renderer receives
+	// pixel offsets from the centre of the OpenGL viewport.
+	g_Renderer->DrawSolidRect(x - WINDOW_W * 0.5f, WINDOW_H * 0.5f - y, 0, size, r, g, b, a);
+}
+
+void DrawText(float x, float y, const std::string& text, void* font = GLUT_BITMAP_HELVETICA_18)
+{
+	glUseProgram(0);
+	glColor3f(1.0f, 1.0f, 1.0f);
+	glWindowPos2f(x, WINDOW_H - y);
+	for (char c : text) glutBitmapCharacter(font, c);
+}
+
+void DrawFish(const Fish& f, bool found)
+{
+	if (found) return;
+	// Chunky, toy-like fish body, tail, eye and fin.
+	Rect(f.x, f.y, 44, f.r, f.g, f.b);
+	Rect(f.x - 30, f.y, 25, f.r * .82f, f.g * .82f, f.b * .82f);
+	Rect(f.x + 25, f.y + 18, 18, f.r * .9f, f.g * .9f, f.b * .9f);
+	Rect(f.x + 16, f.y + 6, 9, 0.08f, 0.16f, 0.28f);
+	Rect(f.x + 16, f.y + 6, 3, 1.0f, 1.0f, 1.0f);
+	DrawText(f.x - 42, f.y - 39, "PHOTO TARGET", GLUT_BITMAP_HELVETICA_12);
+}
+
+void DrawSubmarine()
+{
+	// A cute yellow mini-sub with a glass dome and tiny periscope.
+	Rect(playerX, playerY, 58, 1.00f, .77f, .20f);
+	Rect(playerX, playerY + 25, 33, .34f, .82f, .95f);
+	Rect(playerX, playerY + 25, 20, .67f, .94f, 1.00f);
+	Rect(playerX + 38, playerY, 18, .94f, .45f, .20f);
+	Rect(playerX - 37, playerY, 18, .94f, .45f, .20f);
+	Rect(playerX, playerY + 52, 9, .95f, .90f, .62f);
+	Rect(playerX + 12, playerY + 60, 18, .95f, .90f, .62f);
+}
+
+void DrawCoral(float x, float y, float r, float g, float b)
+{
+	Rect(x, y, 28, r, g, b);
+	Rect(x - 17, y + 24, 13, r, g, b);
+	Rect(x + 17, y + 28, 13, r, g, b);
+	Rect(x - 26, y + 42, 8, r, g, b);
+	Rect(x + 26, y + 48, 8, r, g, b);
+}
+
+void SavePrototypePreview()
+{
+	if (screenshotSaved) return;
+	std::vector<unsigned char> pixels(WINDOW_W * WINDOW_H * 3);
+	glReadPixels(0, 0, WINDOW_W, WINDOW_H, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+	// Save a standard 24-bit BMP so the rendered prototype can be reviewed easily.
+	const unsigned int pixelBytes = WINDOW_W * WINDOW_H * 3;
+	const unsigned int fileSize = 54 + pixelBytes;
+	unsigned char header[54] = {
+		'B', 'M', 0, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,
+		40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 24, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0
+	};
+	memcpy(header + 2, &fileSize, 4);
+	const int imageWidth = WINDOW_W;
+	const int imageHeight = WINDOW_H;
+	memcpy(header + 18, &imageWidth, 4);
+	memcpy(header + 22, &imageHeight, 4);
+	memcpy(header + 34, &pixelBytes, 4);
+	std::ofstream preview("prototype_preview.bmp", std::ios::binary);
+	preview.write(reinterpret_cast<const char*>(header), sizeof(header));
+	for (unsigned int i = 0; i < pixelBytes; i += 3) {
+		preview.put(pixels[i + 2]);
+		preview.put(pixels[i + 1]);
+		preview.put(pixels[i]);
+	}
+	screenshotSaved = true;
+}
+
 void RenderScene(void)
 {
+	glClearColor(0.04f, 0.25f, 0.44f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-	glClearColor(0.0f, 0.3f, 0.3f, 1.0f);
 
-	// Renderer Test
-	g_Renderer->DrawSolidRect(0, 0, 0, 4, 1, 0, 1, 1);
+	// Layered sea: background, shafts of light, seabed and small bubbles.
+	Rect(400, 300, 800, .04f, .25f, .44f);
+	Rect(130, 370, 170, .08f, .39f, .58f, .45f);
+	Rect(380, 410, 120, .07f, .34f, .54f, .35f);
+	Rect(680, 360, 150, .08f, .38f, .57f, .35f);
+	Rect(400, 560, 800, .12f, .43f, .43f);
+	DrawCoral(85, 530, .96f, .39f, .43f);
+	DrawCoral(710, 520, .95f, .54f, .20f);
+	DrawCoral(650, 545, .53f, .31f, .71f);
+	Rect(120, 350, 8, .72f, .94f, 1.0f, .7f);
+	Rect(710, 300, 6, .72f, .94f, 1.0f, .7f);
+	Rect(280, 155, 5, .72f, .94f, 1.0f, .7f);
+
+	for (int i = 0; i < 3; ++i) DrawFish(fish[i], fishFound[i]);
+	DrawSubmarine();
+
+	// Compact HUD: small square segments avoid covering the exploration area.
+	for (int i = 0; i < 10; ++i) {
+		float fill = oxygen / 10.0f;
+		float segmentX = 34.0f + static_cast<float>(i) * 22.0f;
+		if (i < fill) Rect(segmentX, 132.0f, 16.0f, .30f, .91f, .78f);
+		else Rect(segmentX, 132.0f, 16.0f, .08f, .19f, .28f);
+	}
+	std::ostringstream hud;
+	hud << "OXYGEN " << (int)oxygen << "%     DISCOVERED " << score << "/3";
+	DrawText(24, 40, "MOA'S LITTLE SEA ADVENTURE", GLUT_BITMAP_HELVETICA_18);
+	DrawText(24, 68, hud.str(), GLUT_BITMAP_HELVETICA_12);
+	DrawText(24, 94, "Move: WASD / Arrow keys     Photograph: SPACE", GLUT_BITMAP_HELVETICA_12);
+	for (int i = 0; i < 3; ++i) {
+		float dx = playerX - fish[i].x;
+		float dy = playerY - fish[i].y;
+		if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f)
+			DrawText(275, 145, "SPACE - TAKE A PHOTO!", GLUT_BITMAP_HELVETICA_18);
+	}
+	if (score == 3) DrawText(255, 155, "ALL SEA FRIENDS DISCOVERED!", GLUT_BITMAP_HELVETICA_18);
+	SavePrototypePreview();
 
 	glutSwapBuffers();
 }
 
 void Idle(void)
 {
+	int now = glutGet(GLUT_ELAPSED_TIME);
+	if (lastTick != 0) {
+		oxygen -= (now - lastTick) * 0.0018f;
+		if (oxygen <= 0.0f) {
+			oxygen = 100.0f;
+			playerX = 400.0f;
+			playerY = 285.0f;
+		}
+	}
+	lastTick = now;
 	RenderScene();
 }
 
@@ -40,12 +182,33 @@ void MouseInput(int button, int state, int x, int y)
 
 void KeyInput(unsigned char key, int x, int y)
 {
-	RenderScene();
+	const float speed = 15.0f;
+	if (key == 'w' || key == 'W') playerY -= speed;
+	if (key == 's' || key == 'S') playerY += speed;
+	if (key == 'a' || key == 'A') playerX -= speed;
+	if (key == 'd' || key == 'D') playerX += speed;
+	if (key == ' ') {
+		for (int i = 0; i < 3; ++i) {
+			float dx = playerX - fish[i].x;
+			float dy = playerY - fish[i].y;
+			if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f) {
+				fishFound[i] = true;
+				score++;
+				oxygen = (oxygen + 12.0f > 100.0f) ? 100.0f : oxygen + 12.0f;
+			}
+		}
+	}
+	if (key == 27) exit(0);
+	if (playerX < 35) playerX = 35; if (playerX > 765) playerX = 765;
+	if (playerY < 135) playerY = 135; if (playerY > 535) playerY = 535;
 }
 
 void SpecialKeyInput(int key, int x, int y)
 {
-	RenderScene();
+	if (key == GLUT_KEY_UP) KeyInput('w', x, y);
+	if (key == GLUT_KEY_DOWN) KeyInput('s', x, y);
+	if (key == GLUT_KEY_LEFT) KeyInput('a', x, y);
+	if (key == GLUT_KEY_RIGHT) KeyInput('d', x, y);
 }
 
 int main(int argc, char **argv)
@@ -54,8 +217,8 @@ int main(int argc, char **argv)
 	glutInit(&argc, argv);
 	glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
 	glutInitWindowPosition(0, 0);
-	glutInitWindowSize(500, 500);
-	glutCreateWindow("Game Software Engineering KPU");
+	glutInitWindowSize(WINDOW_W, WINDOW_H);
+	glutCreateWindow("Moa's Little Sea Adventure");
 
 	glewInit();
 	if (glewIsSupported("GL_VERSION_3_0"))
@@ -68,7 +231,7 @@ int main(int argc, char **argv)
 	}
 
 	// Initialize Renderer
-	g_Renderer = new Renderer(500, 500);
+	g_Renderer = new Renderer(WINDOW_W, WINDOW_H);
 	if (!g_Renderer->IsInitialized())
 	{
 		std::cout << "Renderer could not be initialized.. \n";
