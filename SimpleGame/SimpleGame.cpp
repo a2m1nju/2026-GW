@@ -32,6 +32,100 @@ float photoFlashRemaining = 0.0f;
 std::string lastDiscovery;
 bool screenshotSaved = false;
 float gameTimeSeconds = 0.0f;
+GLuint postProcessFBO = 0;
+GLuint hdrSceneTexture = 0;
+GLuint postProcessShader = 0;
+GLuint postProcessVBO = 0;
+bool postProcessReady = false;
+bool renderingSceneToHDR = false;
+
+void BindSceneTarget()
+{
+	if (postProcessReady && renderingSceneToHDR)
+		glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+}
+
+GLuint CompilePostProcessShader()
+{
+	const char* vertexSource =
+		"#version 330\n"
+		"in vec2 a_Position; in vec2 a_UV; out vec2 v_UV;\n"
+		"void main() { v_UV = a_UV; gl_Position = vec4(a_Position, 0.0, 1.0); }\n";
+	const char* fragmentSource =
+		"#version 330\n"
+		"in vec2 v_UV; out vec4 FragColor; uniform sampler2D u_HDRScene; uniform float u_Exposure;\n"
+		"void main() {\n"
+		"  vec3 hdr = texture(u_HDRScene, v_UV).rgb;\n"
+		"  vec3 mapped = vec3(1.0) - exp(-hdr * u_Exposure);\n"
+		"  mapped = pow(mapped, vec3(1.0 / 2.2));\n"
+		"  float distanceFromCentre = length((v_UV - vec2(0.5)) * vec2(1.15, 1.0));\n"
+		"  float vignette = 1.0 - smoothstep(0.34, 0.78, distanceFromCentre);\n"
+		"  mapped *= mix(0.42, 1.0, vignette);\n"
+		"  FragColor = vec4(mapped, 1.0);\n"
+		"}\n";
+
+	auto compile = [](GLenum type, const char* source) {
+		GLuint shader = glCreateShader(type);
+		glShaderSource(shader, 1, &source, nullptr);
+		glCompileShader(shader);
+		GLint ok = 0;
+		glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+		if (!ok) { char log[512]; glGetShaderInfoLog(shader, 512, nullptr, log); std::cout << log << "\n"; }
+		return shader;
+	};
+	GLuint vertexShader = compile(GL_VERTEX_SHADER, vertexSource);
+	GLuint fragmentShader = compile(GL_FRAGMENT_SHADER, fragmentSource);
+	GLuint program = glCreateProgram();
+	glAttachShader(program, vertexShader);
+	glAttachShader(program, fragmentShader);
+	glLinkProgram(program);
+	glDeleteShader(vertexShader);
+	glDeleteShader(fragmentShader);
+	return program;
+}
+
+void InitializePostProcess()
+{
+	glGenFramebuffers(1, &postProcessFBO);
+	glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+	glGenTextures(1, &hdrSceneTexture);
+	glBindTexture(GL_TEXTURE_2D, hdrSceneTexture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, WINDOW_W, WINDOW_H, 0, GL_RGBA, GL_FLOAT, nullptr);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrSceneTexture, 0);
+	postProcessReady = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+	postProcessShader = CompilePostProcessShader();
+	float screenQuad[] = {
+		-1.f, -1.f, 0.f, 0.f,  1.f, -1.f, 1.f, 0.f,  1.f, 1.f, 1.f, 1.f,
+		-1.f, -1.f, 0.f, 0.f,  1.f, 1.f, 1.f, 1.f, -1.f, 1.f, 0.f, 1.f
+	};
+	glGenBuffers(1, &postProcessVBO);
+	glBindBuffer(GL_ARRAY_BUFFER, postProcessVBO);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(screenQuad), screenQuad, GL_STATIC_DRAW);
+}
+
+void DrawPostProcess()
+{
+	if (!postProcessReady) return;
+	glUseProgram(postProcessShader);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, hdrSceneTexture);
+	glUniform1i(glGetUniformLocation(postProcessShader, "u_HDRScene"), 0);
+	glUniform1f(glGetUniformLocation(postProcessShader, "u_Exposure"), 1.35f);
+	GLint position = glGetAttribLocation(postProcessShader, "a_Position");
+	GLint uv = glGetAttribLocation(postProcessShader, "a_UV");
+	glBindBuffer(GL_ARRAY_BUFFER, postProcessVBO);
+	glEnableVertexAttribArray(position);
+	glEnableVertexAttribArray(uv);
+	glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
+	glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glDisableVertexAttribArray(position);
+	glDisableVertexAttribArray(uv);
+}
 
 struct Fish { float x, y; float r, g, b; const char* name; };
 Fish fish[3] = {
@@ -49,6 +143,7 @@ void GetFishPosition(int index, float* x, float* y)
 
 void Rect(float x, float y, float size, float r, float g, float b, float a = 1.0f)
 {
+	BindSceneTarget();
 	// Gameplay coordinates use a top-left origin; the renderer receives
 	// pixel offsets from the centre of the OpenGL viewport.
 	g_Renderer->DrawSolidRect(x - WINDOW_W * 0.5f, WINDOW_H * 0.5f - y, 0, size, r, g, b, a);
@@ -56,6 +151,7 @@ void Rect(float x, float y, float size, float r, float g, float b, float a = 1.0
 
 void DrawText(float x, float y, const std::string& text, void* font = GLUT_BITMAP_HELVETICA_18)
 {
+	BindSceneTarget();
 	glUseProgram(0);
 	glColor3f(1.0f, 1.0f, 1.0f);
 	glWindowPos2f(x, WINDOW_H - y);
@@ -143,6 +239,8 @@ void SavePrototypePreview()
 
 void RenderScene(void)
 {
+	renderingSceneToHDR = true;
+	BindSceneTarget();
 	glClearColor(0.04f, 0.25f, 0.44f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -197,6 +295,9 @@ void RenderScene(void)
 			DrawText(275, 145, "SPACE - TAKE A PHOTO!", GLUT_BITMAP_HELVETICA_18);
 	}
 	if (score == 3) DrawText(255, 155, "ALL SEA FRIENDS DISCOVERED!", GLUT_BITMAP_HELVETICA_18);
+	renderingSceneToHDR = false;
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	DrawPostProcess();
 	SavePrototypePreview();
 
 	glutSwapBuffers();
@@ -284,6 +385,7 @@ int main(int argc, char **argv)
 	g_Renderer = new Renderer(WINDOW_W, WINDOW_H);
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	InitializePostProcess();
 	if (!g_Renderer->IsInitialized())
 	{
 		std::cout << "Renderer could not be initialized.. \n";
