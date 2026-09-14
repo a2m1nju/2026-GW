@@ -172,6 +172,7 @@ void DrawBackground()
 	glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), 0.0f, 0.0f);
 	glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), 2.0f, 2.0f);
 	glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), 0.0f, 1.0f, 1.0f, 0.0f);
+	glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), 0.0f);
 	GLint position = glGetAttribLocation(spriteShader, "a_Position");
 	GLint uv = glGetAttribLocation(spriteShader, "a_UV");
 	glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
@@ -370,9 +371,8 @@ void RenderScene(void)
 	glClearColor(0.04f, 0.25f, 0.44f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-	// Generated 8-bit underwater background, with a few moving particles layered above it.
+	// The generated underwater background remains static during gameplay.
 	DrawBackground();
-	DrawWaterAnimation();
 
 	for (int i = 0; i < 3; ++i) {
 		Fish swimmingFish = fish[i];
