@@ -17,6 +17,11 @@ but WITHOUT ANY WARRANTY.
 #include <cmath>
 #include <sstream>
 #include <vector>
+#include <windows.h>
+#include <objidl.h>
+#include <gdiplus.h>
+
+#pragma comment(lib, "gdiplus.lib")
 
 Renderer *g_Renderer = NULL;
 
@@ -40,11 +45,89 @@ GLuint postProcessShader = 0;
 GLuint postProcessVBO = 0;
 bool postProcessReady = false;
 bool renderingSceneToHDR = false;
+GLuint spriteTexture = 0;
+GLuint spriteShader = 0;
+GLuint spriteVBO = 0;
+bool spriteRendererReady = false;
+ULONG_PTR gdiplusToken = 0;
 
 void BindSceneTarget()
 {
 	if (postProcessReady && renderingSceneToHDR)
 		glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+}
+
+void InitializeSpriteRenderer()
+{
+	Gdiplus::GdiplusStartupInput startupInput;
+	if (Gdiplus::GdiplusStartup(&gdiplusToken, &startupInput, nullptr) != Gdiplus::Ok) return;
+	Gdiplus::Bitmap image(L"Assets/OceanSprites.png");
+	if (image.GetLastStatus() != Gdiplus::Ok) return;
+	UINT width = image.GetWidth();
+	UINT height = image.GetHeight();
+	std::vector<unsigned char> pixels(width * height * 4);
+	for (UINT y = 0; y < height; ++y) {
+		for (UINT x = 0; x < width; ++x) {
+			Gdiplus::Color color;
+			image.GetPixel(x, y, &color);
+			size_t pixel = (static_cast<size_t>(y) * width + x) * 4;
+			pixels[pixel] = color.GetR(); pixels[pixel + 1] = color.GetG();
+			pixels[pixel + 2] = color.GetB(); pixels[pixel + 3] = color.GetA();
+		}
+	}
+	glGenTextures(1, &spriteTexture);
+	glBindTexture(GL_TEXTURE_2D, spriteTexture);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+	const char* vertexSource =
+		"#version 330\n"
+		"in vec2 a_Position; in vec2 a_UV; out vec2 v_UV; uniform vec2 u_Position; uniform vec2 u_Size; uniform vec4 u_UVRect;\n"
+		"void main(){ v_UV = mix(u_UVRect.xy, u_UVRect.zw, a_UV); gl_Position = vec4(a_Position * u_Size + u_Position, 0.0, 1.0); }\n";
+	const char* fragmentSource =
+		"#version 330\n"
+		"in vec2 v_UV; out vec4 FragColor; uniform sampler2D u_Sprite;\n"
+		"void main(){ FragColor = texture(u_Sprite, v_UV); }\n";
+	auto compile = [](GLenum type, const char* source) {
+		GLuint shader = glCreateShader(type); glShaderSource(shader, 1, &source, nullptr); glCompileShader(shader); return shader;
+	};
+	GLuint vertexShader = compile(GL_VERTEX_SHADER, vertexSource);
+	GLuint fragmentShader = compile(GL_FRAGMENT_SHADER, fragmentSource);
+	spriteShader = glCreateProgram();
+	glAttachShader(spriteShader, vertexShader); glAttachShader(spriteShader, fragmentShader); glLinkProgram(spriteShader);
+	glDeleteShader(vertexShader); glDeleteShader(fragmentShader);
+	float quad[] = { -0.5f,-0.5f,0.f,0.f, 0.5f,-0.5f,1.f,0.f, 0.5f,0.5f,1.f,1.f, -0.5f,-0.5f,0.f,0.f, 0.5f,0.5f,1.f,1.f, -0.5f,0.5f,0.f,1.f };
+	glGenBuffers(1, &spriteVBO);
+	glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+	spriteRendererReady = true;
+}
+
+void DrawSprite(float x, float y, float width, float height, int spriteIndex)
+{
+	if (!spriteRendererReady) return;
+	BindSceneTarget();
+	glUseProgram(spriteShader);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, spriteTexture);
+	glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
+	glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), (x - WORLD_W * .5f) * 2.0f / WORLD_W, (WORLD_H * .5f - y) * 2.0f / WORLD_H);
+	glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), width * 2.0f / WORLD_W, height * 2.0f / WORLD_H);
+	float u0 = spriteIndex * 0.25f;
+	// GDI+ gives pixels top-to-bottom; invert V while sampling for OpenGL.
+	glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, u0 + 0.25f, 0.0f);
+	GLint position = glGetAttribLocation(spriteShader, "a_Position");
+	GLint uv = glGetAttribLocation(spriteShader, "a_UV");
+	glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
+	glEnableVertexAttribArray(position); glEnableVertexAttribArray(uv);
+	glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
+	glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glDisableVertexAttribArray(position); glDisableVertexAttribArray(uv);
 }
 
 GLuint CompilePostProcessShader()
@@ -163,41 +246,14 @@ void DrawText(float x, float y, const std::string& text, void* font = GLUT_BITMA
 void DrawFish(const Fish& f, bool found)
 {
 	if (found) return;
-	// Layered pixel fish: outlined body, tail, fin, stripes and a bright eye.
-	Rect(f.x, f.y, 50, .06f, .15f, .24f);
-	Rect(f.x, f.y, 42, f.r, f.g, f.b);
-	Rect(f.x - 31, f.y, 28, .06f, .15f, .24f);
-	Rect(f.x - 31, f.y, 20, f.r * .78f, f.g * .78f, f.b * .78f);
-	Rect(f.x + 25, f.y + 18, 20, .06f, .15f, .24f);
-	Rect(f.x + 25, f.y + 18, 13, f.r * .88f, f.g * .88f, f.b * .88f);
-	Rect(f.x - 5, f.y - 21, 8, 1.0f, .90f, .58f);
-	Rect(f.x - 5, f.y + 21, 8, 1.0f, .90f, .58f);
-	Rect(f.x + 16, f.y + 6, 11, .04f, .10f, .18f);
-	Rect(f.x + 16, f.y + 6, 5, 1.0f, 1.0f, 1.0f);
-	Rect(f.x - 8, f.y, 5, 1.0f, .92f, .72f);
+	int spriteIndex = f.name[0] == 'C' ? 1 : (f.name[0] == 'S' ? 2 : 3);
+	DrawSprite(f.x, f.y, 118.0f, 122.0f, spriteIndex);
 	DrawText(f.x - 42, f.y - 39, "PHOTO TARGET", GLUT_BITMAP_HELVETICA_12);
 }
 
 void DrawSubmarine()
 {
-	// More detailed pixel submarine: outline, hull, porthole, propeller and periscope.
-	Rect(playerX, playerY, 68, .05f, .13f, .23f);
-	Rect(playerX, playerY, 58, 1.00f, .72f, .16f);
-	Rect(playerX, playerY + 27, 39, .05f, .13f, .23f);
-	Rect(playerX, playerY + 27, 31, .30f, .80f, .95f);
-	Rect(playerX, playerY + 27, 22, .66f, .94f, 1.00f);
-	Rect(playerX + 10, playerY + 20, 8, .86f, .98f, 1.00f);
-	Rect(playerX + 41, playerY, 22, .05f, .13f, .23f);
-	Rect(playerX + 41, playerY, 15, .94f, .41f, .16f);
-	Rect(playerX - 41, playerY, 22, .05f, .13f, .23f);
-	Rect(playerX - 41, playerY, 15, .94f, .41f, .16f);
-	Rect(playerX - 54, playerY, 10, .58f, .78f, .86f);
-	Rect(playerX - 61, playerY - 8, 7, .58f, .78f, .86f);
-	Rect(playerX - 61, playerY + 8, 7, .58f, .78f, .86f);
-	Rect(playerX, playerY + 53, 11, .05f, .13f, .23f);
-	Rect(playerX, playerY + 53, 7, .95f, .90f, .62f);
-	Rect(playerX + 14, playerY + 63, 20, .05f, .13f, .23f);
-	Rect(playerX + 14, playerY + 63, 13, .95f, .90f, .62f);
+	DrawSprite(playerX, playerY, 145.0f, 150.0f, 0);
 }
 
 void DrawCoral(float x, float y, float r, float g, float b)
@@ -403,6 +459,7 @@ int main(int argc, char **argv)
 	g_Renderer = new Renderer(static_cast<int>(WORLD_W), static_cast<int>(WORLD_H));
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	InitializeSpriteRenderer();
 	InitializePostProcess();
 	if (!g_Renderer->IsInitialized())
 	{
