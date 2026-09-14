@@ -23,7 +23,7 @@ but WITHOUT ANY WARRANTY.
 
 #pragma comment(lib, "gdiplus.lib")
 
-Renderer *g_Renderer = NULL;
+Renderer* g_Renderer = NULL;
 
 const int WINDOW_W = 1200;
 const int WINDOW_H = 900;
@@ -35,7 +35,7 @@ float playerY = 285.0f;
 bool playerFacingRight = false;
 float oxygen = 100.0f;
 int score = 0;
-bool fishFound[3] = { false, false, false };
+bool fishFound[3] = {false, false, false};
 int lastTick = 0;
 float photoFlashRemaining = 0.0f;
 std::string lastDiscovery;
@@ -57,467 +57,537 @@ ULONG_PTR gdiplusToken = 0;
 
 void BindSceneTarget()
 {
-	if (postProcessReady && renderingSceneToHDR)
-		glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+    if (postProcessReady && renderingSceneToHDR)
+        glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
 }
 
 void InitializeSpriteRenderer()
 {
-	Gdiplus::GdiplusStartupInput startupInput;
-	if (Gdiplus::GdiplusStartup(&gdiplusToken, &startupInput, nullptr) != Gdiplus::Ok) return;
-	Gdiplus::Bitmap image(L"Assets/OceanSprites.png");
-	if (image.GetLastStatus() != Gdiplus::Ok) return;
-	UINT width = image.GetWidth();
-	UINT height = image.GetHeight();
-	std::vector<unsigned char> pixels(width * height * 4);
-	for (UINT y = 0; y < height; ++y) {
-		for (UINT x = 0; x < width; ++x) {
-			Gdiplus::Color color;
-			image.GetPixel(x, y, &color);
-			size_t pixel = (static_cast<size_t>(y) * width + x) * 4;
-			pixels[pixel] = color.GetR(); pixels[pixel + 1] = color.GetG();
-			pixels[pixel + 2] = color.GetB(); pixels[pixel + 3] = color.GetA();
-		}
-	}
-	glGenTextures(1, &spriteTexture);
-	glBindTexture(GL_TEXTURE_2D, spriteTexture);
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    Gdiplus::GdiplusStartupInput startupInput;
+    if (Gdiplus::GdiplusStartup(&gdiplusToken, &startupInput, nullptr) != Gdiplus::Ok)
+        return;
+    Gdiplus::Bitmap image(L"Assets/OceanSprites.png");
+    if (image.GetLastStatus() != Gdiplus::Ok)
+        return;
+    UINT width = image.GetWidth();
+    UINT height = image.GetHeight();
+    std::vector<unsigned char> pixels(width * height * 4);
+    for (UINT y = 0; y < height; ++y)
+    {
+        for (UINT x = 0; x < width; ++x)
+        {
+            Gdiplus::Color color;
+            image.GetPixel(x, y, &color);
+            size_t pixel = (static_cast<size_t>(y) * width + x) * 4;
+            pixels[pixel] = color.GetR();
+            pixels[pixel + 1] = color.GetG();
+            pixels[pixel + 2] = color.GetB();
+            pixels[pixel + 3] = color.GetA();
+        }
+    }
+    glGenTextures(1, &spriteTexture);
+    glBindTexture(GL_TEXTURE_2D, spriteTexture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-	Gdiplus::Bitmap background(L"Assets/OceanBackground.png");
-	if (background.GetLastStatus() == Gdiplus::Ok) {
-		UINT backgroundWidth = background.GetWidth();
-		UINT backgroundHeight = background.GetHeight();
-		std::vector<unsigned char> backgroundPixels(backgroundWidth * backgroundHeight * 4);
-		for (UINT y = 0; y < backgroundHeight; ++y) {
-			for (UINT x = 0; x < backgroundWidth; ++x) {
-				Gdiplus::Color color;
-				background.GetPixel(x, y, &color);
-				size_t pixel = (static_cast<size_t>(y) * backgroundWidth + x) * 4;
-				backgroundPixels[pixel] = color.GetR(); backgroundPixels[pixel + 1] = color.GetG();
-				backgroundPixels[pixel + 2] = color.GetB(); backgroundPixels[pixel + 3] = color.GetA();
-			}
-		}
-		glGenTextures(1, &backgroundTexture);
-		glBindTexture(GL_TEXTURE_2D, backgroundTexture);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, backgroundWidth, backgroundHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, backgroundPixels.data());
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		backgroundRendererReady = true;
-	}
+    Gdiplus::Bitmap background(L"Assets/OceanBackground.png");
+    if (background.GetLastStatus() == Gdiplus::Ok)
+    {
+        UINT backgroundWidth = background.GetWidth();
+        UINT backgroundHeight = background.GetHeight();
+        std::vector<unsigned char> backgroundPixels(backgroundWidth * backgroundHeight * 4);
+        for (UINT y = 0; y < backgroundHeight; ++y)
+        {
+            for (UINT x = 0; x < backgroundWidth; ++x)
+            {
+                Gdiplus::Color color;
+                background.GetPixel(x, y, &color);
+                size_t pixel = (static_cast<size_t>(y) * backgroundWidth + x) * 4;
+                backgroundPixels[pixel] = color.GetR();
+                backgroundPixels[pixel + 1] = color.GetG();
+                backgroundPixels[pixel + 2] = color.GetB();
+                backgroundPixels[pixel + 3] = color.GetA();
+            }
+        }
+        glGenTextures(1, &backgroundTexture);
+        glBindTexture(GL_TEXTURE_2D, backgroundTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, backgroundWidth, backgroundHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                     backgroundPixels.data());
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        backgroundRendererReady = true;
+    }
 
-	const char* vertexSource =
-		"#version 330\n"
-		"in vec2 a_Position; in vec2 a_UV; out vec2 v_UV; uniform vec2 u_Position; uniform vec2 u_Size; uniform vec4 u_UVRect; uniform float u_FlipX;\n"
-		"void main(){ vec2 uv = a_UV; if (u_FlipX > 0.5) uv.x = 1.0 - uv.x; v_UV = mix(u_UVRect.xy, u_UVRect.zw, uv); gl_Position = vec4(a_Position * u_Size + u_Position, 0.0, 1.0); }\n";
-	const char* fragmentSource =
-		"#version 330\n"
-		"in vec2 v_UV; out vec4 FragColor; uniform sampler2D u_Sprite;\n"
-		"void main(){ FragColor = texture(u_Sprite, v_UV); }\n";
-	auto compile = [](GLenum type, const char* source) {
-		GLuint shader = glCreateShader(type); glShaderSource(shader, 1, &source, nullptr); glCompileShader(shader); return shader;
-	};
-	GLuint vertexShader = compile(GL_VERTEX_SHADER, vertexSource);
-	GLuint fragmentShader = compile(GL_FRAGMENT_SHADER, fragmentSource);
-	spriteShader = glCreateProgram();
-	glAttachShader(spriteShader, vertexShader); glAttachShader(spriteShader, fragmentShader); glLinkProgram(spriteShader);
-	glDeleteShader(vertexShader); glDeleteShader(fragmentShader);
-	float quad[] = { -0.5f,-0.5f,0.f,0.f, 0.5f,-0.5f,1.f,0.f, 0.5f,0.5f,1.f,1.f, -0.5f,-0.5f,0.f,0.f, 0.5f,0.5f,1.f,1.f, -0.5f,0.5f,0.f,1.f };
-	glGenBuffers(1, &spriteVBO);
-	glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
-	glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
-	spriteRendererReady = true;
+    const char* vertexSource =
+        "#version 330\n"
+        "in vec2 a_Position; in vec2 a_UV; out vec2 v_UV; uniform vec2 u_Position; uniform vec2 u_Size; uniform vec4 "
+        "u_UVRect; uniform float u_FlipX;\n"
+        "void main(){ vec2 uv = a_UV; if (u_FlipX > 0.5) uv.x = 1.0 - uv.x; v_UV = mix(u_UVRect.xy, u_UVRect.zw, uv); "
+        "gl_Position = vec4(a_Position * u_Size + u_Position, 0.0, 1.0); }\n";
+    const char* fragmentSource = "#version 330\n"
+                                 "in vec2 v_UV; out vec4 FragColor; uniform sampler2D u_Sprite;\n"
+                                 "void main(){ FragColor = texture(u_Sprite, v_UV); }\n";
+    auto compile = [](GLenum type, const char* source)
+    {
+        GLuint shader = glCreateShader(type);
+        glShaderSource(shader, 1, &source, nullptr);
+        glCompileShader(shader);
+        return shader;
+    };
+    GLuint vertexShader = compile(GL_VERTEX_SHADER, vertexSource);
+    GLuint fragmentShader = compile(GL_FRAGMENT_SHADER, fragmentSource);
+    spriteShader = glCreateProgram();
+    glAttachShader(spriteShader, vertexShader);
+    glAttachShader(spriteShader, fragmentShader);
+    glLinkProgram(spriteShader);
+    glDeleteShader(vertexShader);
+    glDeleteShader(fragmentShader);
+    float quad[] = {-0.5f, -0.5f, 0.f, 0.f, 0.5f, -0.5f, 1.f, 0.f, 0.5f,  0.5f, 1.f, 1.f,
+                    -0.5f, -0.5f, 0.f, 0.f, 0.5f, 0.5f,  1.f, 1.f, -0.5f, 0.5f, 0.f, 1.f};
+    glGenBuffers(1, &spriteVBO);
+    glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+    spriteRendererReady = true;
 }
 
 void DrawSprite(float x, float y, float width, float height, int spriteIndex, bool flipX = false)
 {
-	if (!spriteRendererReady) return;
-	BindSceneTarget();
-	glUseProgram(spriteShader);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, spriteTexture);
-	glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
-	glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), (x - WORLD_W * .5f) * 2.0f / WORLD_W, (WORLD_H * .5f - y) * 2.0f / WORLD_H);
-	glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), width * 2.0f / WORLD_W, height * 2.0f / WORLD_H);
-	const float spriteStart[] = { 0.015f, 0.290f, 0.530f, 0.760f };
-	const float spriteEnd[] = { 0.265f, 0.505f, 0.720f, 0.985f };
-	float u0 = spriteStart[spriteIndex];
-	// GDI+ gives pixels top-to-bottom; invert V while sampling for OpenGL.
-	glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, spriteEnd[spriteIndex], 0.0f);
-	glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), flipX ? 1.0f : 0.0f);
-	GLint position = glGetAttribLocation(spriteShader, "a_Position");
-	GLint uv = glGetAttribLocation(spriteShader, "a_UV");
-	glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
-	glEnableVertexAttribArray(position); glEnableVertexAttribArray(uv);
-	glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
-	glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
-	glDrawArrays(GL_TRIANGLES, 0, 6);
-	glDisableVertexAttribArray(position); glDisableVertexAttribArray(uv);
+    if (!spriteRendererReady)
+        return;
+    BindSceneTarget();
+    glUseProgram(spriteShader);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, spriteTexture);
+    glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
+    glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), (x - WORLD_W * .5f) * 2.0f / WORLD_W,
+                (WORLD_H * .5f - y) * 2.0f / WORLD_H);
+    glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), width * 2.0f / WORLD_W, height * 2.0f / WORLD_H);
+    const float spriteStart[] = {0.015f, 0.290f, 0.530f, 0.760f};
+    const float spriteEnd[] = {0.265f, 0.505f, 0.720f, 0.985f};
+    float u0 = spriteStart[spriteIndex];
+    // GDI+ gives pixels top-to-bottom; invert V while sampling for OpenGL.
+    glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, spriteEnd[spriteIndex], 0.0f);
+    glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), flipX ? 1.0f : 0.0f);
+    GLint position = glGetAttribLocation(spriteShader, "a_Position");
+    GLint uv = glGetAttribLocation(spriteShader, "a_UV");
+    glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
+    glEnableVertexAttribArray(position);
+    glEnableVertexAttribArray(uv);
+    glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
+    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glDisableVertexAttribArray(position);
+    glDisableVertexAttribArray(uv);
 }
 
 void DrawBackground()
 {
-	if (!spriteRendererReady || !backgroundRendererReady) return;
-	BindSceneTarget();
-	glUseProgram(spriteShader);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, backgroundTexture);
-	glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
-	glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), 0.0f, 0.0f);
-	glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), 2.0f, 2.0f);
-	glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), 0.0f, 1.0f, 1.0f, 0.0f);
-	glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), 0.0f);
-	GLint position = glGetAttribLocation(spriteShader, "a_Position");
-	GLint uv = glGetAttribLocation(spriteShader, "a_UV");
-	glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
-	glEnableVertexAttribArray(position); glEnableVertexAttribArray(uv);
-	glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
-	glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
-	glDrawArrays(GL_TRIANGLES, 0, 6);
-	glDisableVertexAttribArray(position); glDisableVertexAttribArray(uv);
+    if (!spriteRendererReady || !backgroundRendererReady)
+        return;
+    BindSceneTarget();
+    glUseProgram(spriteShader);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, backgroundTexture);
+    glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
+    glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), 0.0f, 0.0f);
+    glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), 2.0f, 2.0f);
+    glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), 0.0f, 1.0f, 1.0f, 0.0f);
+    glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), 0.0f);
+    GLint position = glGetAttribLocation(spriteShader, "a_Position");
+    GLint uv = glGetAttribLocation(spriteShader, "a_UV");
+    glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
+    glEnableVertexAttribArray(position);
+    glEnableVertexAttribArray(uv);
+    glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
+    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glDisableVertexAttribArray(position);
+    glDisableVertexAttribArray(uv);
 }
 
 GLuint CompilePostProcessShader()
 {
-	const char* vertexSource =
-		"#version 330\n"
-		"in vec2 a_Position; in vec2 a_UV; out vec2 v_UV;\n"
-		"void main() { v_UV = a_UV; gl_Position = vec4(a_Position, 0.0, 1.0); }\n";
-	const char* fragmentSource =
-		"#version 330\n"
-		"in vec2 v_UV; out vec4 FragColor; uniform sampler2D u_HDRScene; uniform float u_Exposure;\n"
-		"void main() {\n"
-		"  vec3 hdr = texture(u_HDRScene, v_UV).rgb;\n"
-		"  vec3 mapped = vec3(1.0) - exp(-hdr * u_Exposure);\n"
-		"  mapped = pow(mapped, vec3(1.0 / 2.2));\n"
-		"  float distanceFromCentre = length((v_UV - vec2(0.5)) * vec2(1.15, 1.0));\n"
-		"  float vignette = 1.0 - smoothstep(0.34, 0.78, distanceFromCentre);\n"
-		"  mapped *= mix(0.42, 1.0, vignette);\n"
-		"  FragColor = vec4(mapped, 1.0);\n"
-		"}\n";
+    const char* vertexSource = "#version 330\n"
+                               "in vec2 a_Position; in vec2 a_UV; out vec2 v_UV;\n"
+                               "void main() { v_UV = a_UV; gl_Position = vec4(a_Position, 0.0, 1.0); }\n";
+    const char* fragmentSource =
+        "#version 330\n"
+        "in vec2 v_UV; out vec4 FragColor; uniform sampler2D u_HDRScene; uniform float u_Exposure;\n"
+        "void main() {\n"
+        "  vec3 hdr = texture(u_HDRScene, v_UV).rgb;\n"
+        "  vec3 mapped = vec3(1.0) - exp(-hdr * u_Exposure);\n"
+        "  mapped = pow(mapped, vec3(1.0 / 2.2));\n"
+        "  float distanceFromCentre = length((v_UV - vec2(0.5)) * vec2(1.15, 1.0));\n"
+        "  float vignette = 1.0 - smoothstep(0.34, 0.78, distanceFromCentre);\n"
+        "  mapped *= mix(0.42, 1.0, vignette);\n"
+        "  FragColor = vec4(mapped, 1.0);\n"
+        "}\n";
 
-	auto compile = [](GLenum type, const char* source) {
-		GLuint shader = glCreateShader(type);
-		glShaderSource(shader, 1, &source, nullptr);
-		glCompileShader(shader);
-		GLint ok = 0;
-		glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-		if (!ok) { char log[512]; glGetShaderInfoLog(shader, 512, nullptr, log); std::cout << log << "\n"; }
-		return shader;
-	};
-	GLuint vertexShader = compile(GL_VERTEX_SHADER, vertexSource);
-	GLuint fragmentShader = compile(GL_FRAGMENT_SHADER, fragmentSource);
-	GLuint program = glCreateProgram();
-	glAttachShader(program, vertexShader);
-	glAttachShader(program, fragmentShader);
-	glLinkProgram(program);
-	glDeleteShader(vertexShader);
-	glDeleteShader(fragmentShader);
-	return program;
+    auto compile = [](GLenum type, const char* source)
+    {
+        GLuint shader = glCreateShader(type);
+        glShaderSource(shader, 1, &source, nullptr);
+        glCompileShader(shader);
+        GLint ok = 0;
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+        if (!ok)
+        {
+            char log[512];
+            glGetShaderInfoLog(shader, 512, nullptr, log);
+            std::cout << log << "\n";
+        }
+        return shader;
+    };
+    GLuint vertexShader = compile(GL_VERTEX_SHADER, vertexSource);
+    GLuint fragmentShader = compile(GL_FRAGMENT_SHADER, fragmentSource);
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vertexShader);
+    glAttachShader(program, fragmentShader);
+    glLinkProgram(program);
+    glDeleteShader(vertexShader);
+    glDeleteShader(fragmentShader);
+    return program;
 }
 
 void InitializePostProcess()
 {
-	glGenFramebuffers(1, &postProcessFBO);
-	glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
-	glGenTextures(1, &hdrSceneTexture);
-	glBindTexture(GL_TEXTURE_2D, hdrSceneTexture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, WINDOW_W, WINDOW_H, 0, GL_RGBA, GL_FLOAT, nullptr);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrSceneTexture, 0);
-	postProcessReady = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGenFramebuffers(1, &postProcessFBO);
+    glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+    glGenTextures(1, &hdrSceneTexture);
+    glBindTexture(GL_TEXTURE_2D, hdrSceneTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, WINDOW_W, WINDOW_H, 0, GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrSceneTexture, 0);
+    postProcessReady = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-	postProcessShader = CompilePostProcessShader();
-	float screenQuad[] = {
-		-1.f, -1.f, 0.f, 0.f,  1.f, -1.f, 1.f, 0.f,  1.f, 1.f, 1.f, 1.f,
-		-1.f, -1.f, 0.f, 0.f,  1.f, 1.f, 1.f, 1.f, -1.f, 1.f, 0.f, 1.f
-	};
-	glGenBuffers(1, &postProcessVBO);
-	glBindBuffer(GL_ARRAY_BUFFER, postProcessVBO);
-	glBufferData(GL_ARRAY_BUFFER, sizeof(screenQuad), screenQuad, GL_STATIC_DRAW);
+    postProcessShader = CompilePostProcessShader();
+    float screenQuad[] = {-1.f, -1.f, 0.f, 0.f, 1.f, -1.f, 1.f, 0.f, 1.f,  1.f, 1.f, 1.f,
+                          -1.f, -1.f, 0.f, 0.f, 1.f, 1.f,  1.f, 1.f, -1.f, 1.f, 0.f, 1.f};
+    glGenBuffers(1, &postProcessVBO);
+    glBindBuffer(GL_ARRAY_BUFFER, postProcessVBO);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(screenQuad), screenQuad, GL_STATIC_DRAW);
 }
 
 void DrawPostProcess()
 {
-	if (!postProcessReady) return;
-	glUseProgram(postProcessShader);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, hdrSceneTexture);
-	glUniform1i(glGetUniformLocation(postProcessShader, "u_HDRScene"), 0);
-	glUniform1f(glGetUniformLocation(postProcessShader, "u_Exposure"), 1.35f);
-	GLint position = glGetAttribLocation(postProcessShader, "a_Position");
-	GLint uv = glGetAttribLocation(postProcessShader, "a_UV");
-	glBindBuffer(GL_ARRAY_BUFFER, postProcessVBO);
-	glEnableVertexAttribArray(position);
-	glEnableVertexAttribArray(uv);
-	glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
-	glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
-	glDrawArrays(GL_TRIANGLES, 0, 6);
-	glDisableVertexAttribArray(position);
-	glDisableVertexAttribArray(uv);
+    if (!postProcessReady)
+        return;
+    glUseProgram(postProcessShader);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, hdrSceneTexture);
+    glUniform1i(glGetUniformLocation(postProcessShader, "u_HDRScene"), 0);
+    glUniform1f(glGetUniformLocation(postProcessShader, "u_Exposure"), 1.35f);
+    GLint position = glGetAttribLocation(postProcessShader, "a_Position");
+    GLint uv = glGetAttribLocation(postProcessShader, "a_UV");
+    glBindBuffer(GL_ARRAY_BUFFER, postProcessVBO);
+    glEnableVertexAttribArray(position);
+    glEnableVertexAttribArray(uv);
+    glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
+    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glDisableVertexAttribArray(position);
+    glDisableVertexAttribArray(uv);
 }
 
-struct Fish { float x, y; float r, g, b; const char* name; };
-Fish fish[3] = {
-	{ 180.0f, 210.0f, 1.00f, 0.57f, 0.32f, "Clownfish" },
-	{ 610.0f, 175.0f, 0.98f, 0.82f, 0.24f, "Sunny Tang" },
-	{ 535.0f, 410.0f, 0.72f, 0.47f, 0.95f, "Moon Jelly" }
+struct Fish
+{
+    float x, y;
+    float r, g, b;
+    const char* name;
 };
+Fish fish[3] = {{180.0f, 210.0f, 1.00f, 0.57f, 0.32f, "Clownfish"},
+                {610.0f, 175.0f, 0.98f, 0.82f, 0.24f, "Sunny Tang"},
+                {535.0f, 410.0f, 0.72f, 0.47f, 0.95f, "Moon Jelly"}};
 
 void GetFishPosition(int index, float* x, float* y)
 {
-	float phase = static_cast<float>(index) * 1.9f;
-	*x = fish[index].x + sinf(gameTimeSeconds * (0.85f + index * 0.12f) + phase) * 58.0f;
-	*y = fish[index].y + sinf(gameTimeSeconds * 1.8f + phase) * 12.0f;
+    float phase = static_cast<float>(index) * 1.9f;
+    *x = fish[index].x + sinf(gameTimeSeconds * (0.85f + index * 0.12f) + phase) * 58.0f;
+    *y = fish[index].y + sinf(gameTimeSeconds * 1.8f + phase) * 12.0f;
 }
 
 void Rect(float x, float y, float size, float r, float g, float b, float a = 1.0f)
 {
-	BindSceneTarget();
-	// Gameplay coordinates use a top-left origin; the renderer receives
-	// pixel offsets from the centre of the OpenGL viewport.
-	g_Renderer->DrawSolidRect(x - WORLD_W * 0.5f, WORLD_H * 0.5f - y, 0, size, r, g, b, a);
+    BindSceneTarget();
+    // Gameplay coordinates use a top-left origin; the renderer receives
+    // pixel offsets from the centre of the OpenGL viewport.
+    g_Renderer->DrawSolidRect(x - WORLD_W * 0.5f, WORLD_H * 0.5f - y, 0, size, r, g, b, a);
 }
 
 void DrawText(float x, float y, const std::string& text, void* font = GLUT_BITMAP_HELVETICA_18)
 {
-	BindSceneTarget();
-	glUseProgram(0);
-	glColor3f(1.0f, 1.0f, 1.0f);
-	glWindowPos2f(x * WINDOW_W / WORLD_W, WINDOW_H - y * WINDOW_H / WORLD_H);
-	for (char c : text) glutBitmapCharacter(font, c);
+    BindSceneTarget();
+    glUseProgram(0);
+    glColor3f(1.0f, 1.0f, 1.0f);
+    glWindowPos2f(x * WINDOW_W / WORLD_W, WINDOW_H - y * WINDOW_H / WORLD_H);
+    for (char c : text)
+        glutBitmapCharacter(font, c);
 }
 
 void DrawFish(const Fish& f, bool found)
 {
-	if (found) return;
-	int spriteIndex = f.name[0] == 'C' ? 1 : (f.name[0] == 'S' ? 2 : 3);
-	DrawSprite(f.x, f.y, 118.0f, 122.0f, spriteIndex);
-	DrawText(f.x - 42, f.y - 39, "PHOTO TARGET", GLUT_BITMAP_HELVETICA_12);
+    if (found)
+        return;
+    int spriteIndex = f.name[0] == 'C' ? 1 : (f.name[0] == 'S' ? 2 : 3);
+    DrawSprite(f.x, f.y, 118.0f, 122.0f, spriteIndex);
+    DrawText(f.x - 42, f.y - 39, "PHOTO TARGET", GLUT_BITMAP_HELVETICA_12);
 }
 
 void DrawSubmarine()
 {
-	DrawSprite(playerX, playerY, 145.0f, 150.0f, 0, playerFacingRight);
+    DrawSprite(playerX, playerY, 145.0f, 150.0f, 0, playerFacingRight);
 }
 
 void DrawCoral(float x, float y, float r, float g, float b)
 {
-	Rect(x, y, 28, r, g, b);
-	Rect(x - 17, y + 24, 13, r, g, b);
-	Rect(x + 17, y + 28, 13, r, g, b);
-	Rect(x - 26, y + 42, 8, r, g, b);
-	Rect(x + 26, y + 48, 8, r, g, b);
+    Rect(x, y, 28, r, g, b);
+    Rect(x - 17, y + 24, 13, r, g, b);
+    Rect(x + 17, y + 28, 13, r, g, b);
+    Rect(x - 26, y + 42, 8, r, g, b);
+    Rect(x + 26, y + 48, 8, r, g, b);
 }
 
 void DrawWaterAnimation()
 {
-	// Small drifting particles make the water feel alive without hiding targets.
-	for (int i = 0; i < 14; ++i) {
-		float phase = static_cast<float>(i) * 0.83f;
-		float x = fmodf(36.0f + i * 57.0f + gameTimeSeconds * (14.0f + i % 3 * 5.0f), 730.0f) + 30.0f;
-		float y = 180.0f + (i % 7) * 52.0f + sinf(gameTimeSeconds * 1.5f + phase) * 16.0f;
-		Rect(x, y, 5.0f, .62f, .92f, 1.0f, .55f);
-	}
-	for (int i = 0; i < 5; ++i) {
-		float x = 110.0f + i * 150.0f + sinf(gameTimeSeconds + i) * 18.0f;
-		float y = 510.0f - fmodf(gameTimeSeconds * 28.0f + i * 91.0f, 260.0f);
-		Rect(x, y, 8.0f, .72f, .96f, 1.0f, .70f);
-	}
+    // Small drifting particles make the water feel alive without hiding targets.
+    for (int i = 0; i < 14; ++i)
+    {
+        float phase = static_cast<float>(i) * 0.83f;
+        float x = fmodf(36.0f + i * 57.0f + gameTimeSeconds * (14.0f + i % 3 * 5.0f), 730.0f) + 30.0f;
+        float y = 180.0f + (i % 7) * 52.0f + sinf(gameTimeSeconds * 1.5f + phase) * 16.0f;
+        Rect(x, y, 5.0f, .62f, .92f, 1.0f, .55f);
+    }
+    for (int i = 0; i < 5; ++i)
+    {
+        float x = 110.0f + i * 150.0f + sinf(gameTimeSeconds + i) * 18.0f;
+        float y = 510.0f - fmodf(gameTimeSeconds * 28.0f + i * 91.0f, 260.0f);
+        Rect(x, y, 8.0f, .72f, .96f, 1.0f, .70f);
+    }
 }
 
 void SavePrototypePreview()
 {
-	if (screenshotSaved) return;
-	std::vector<unsigned char> pixels(WINDOW_W * WINDOW_H * 3);
-	glReadPixels(0, 0, WINDOW_W, WINDOW_H, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
-	// Save a standard 24-bit BMP so the rendered prototype can be reviewed easily.
-	const unsigned int pixelBytes = WINDOW_W * WINDOW_H * 3;
-	const unsigned int fileSize = 54 + pixelBytes;
-	unsigned char header[54] = {
-		'B', 'M', 0, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,
-		40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 24, 0,
-		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		0, 0, 0, 0, 0, 0
-	};
-	memcpy(header + 2, &fileSize, 4);
-	const int imageWidth = WINDOW_W;
-	const int imageHeight = WINDOW_H;
-	memcpy(header + 18, &imageWidth, 4);
-	memcpy(header + 22, &imageHeight, 4);
-	memcpy(header + 34, &pixelBytes, 4);
-	std::ofstream preview("prototype_preview.bmp", std::ios::binary);
-	preview.write(reinterpret_cast<const char*>(header), sizeof(header));
-	for (unsigned int i = 0; i < pixelBytes; i += 3) {
-		preview.put(pixels[i + 2]);
-		preview.put(pixels[i + 1]);
-		preview.put(pixels[i]);
-	}
-	screenshotSaved = true;
+    if (screenshotSaved)
+        return;
+    std::vector<unsigned char> pixels(WINDOW_W * WINDOW_H * 3);
+    glReadPixels(0, 0, WINDOW_W, WINDOW_H, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+    // Save a standard 24-bit BMP so the rendered prototype can be reviewed easily.
+    const unsigned int pixelBytes = WINDOW_W * WINDOW_H * 3;
+    const unsigned int fileSize = 54 + pixelBytes;
+    unsigned char header[54] = {'B', 'M', 0,  0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                1,   0,   24, 0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    memcpy(header + 2, &fileSize, 4);
+    const int imageWidth = WINDOW_W;
+    const int imageHeight = WINDOW_H;
+    memcpy(header + 18, &imageWidth, 4);
+    memcpy(header + 22, &imageHeight, 4);
+    memcpy(header + 34, &pixelBytes, 4);
+    std::ofstream preview("prototype_preview.bmp", std::ios::binary);
+    preview.write(reinterpret_cast<const char*>(header), sizeof(header));
+    for (unsigned int i = 0; i < pixelBytes; i += 3)
+    {
+        preview.put(pixels[i + 2]);
+        preview.put(pixels[i + 1]);
+        preview.put(pixels[i]);
+    }
+    screenshotSaved = true;
 }
 
 void RenderScene(void)
 {
-	renderingSceneToHDR = true;
-	BindSceneTarget();
-	glClearColor(0.04f, 0.25f, 0.44f, 1.0f);
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    renderingSceneToHDR = true;
+    BindSceneTarget();
+    glClearColor(0.04f, 0.25f, 0.44f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-	// The generated underwater background remains static during gameplay.
-	DrawBackground();
+    // The generated underwater background remains static during gameplay.
+    DrawBackground();
 
-	for (int i = 0; i < 3; ++i) {
-		Fish swimmingFish = fish[i];
-		GetFishPosition(i, &swimmingFish.x, &swimmingFish.y);
-		DrawFish(swimmingFish, fishFound[i]);
-	}
-	DrawSubmarine();
-	if (photoFlashRemaining > 0.0f) {
-		// A brief camera flash, then a viewfinder around the submarine.
-		Rect(400, 300, 800, 1.0f, 1.0f, 1.0f, 0.20f);
-		Rect(playerX - 48, playerY - 48, 12, 1.0f, 1.0f, 1.0f);
-		Rect(playerX + 48, playerY - 48, 12, 1.0f, 1.0f, 1.0f);
-		Rect(playerX - 48, playerY + 48, 12, 1.0f, 1.0f, 1.0f);
-		Rect(playerX + 48, playerY + 48, 12, 1.0f, 1.0f, 1.0f);
-		DrawText(playerX - 78, playerY - 76, "CLICK! " + lastDiscovery + " SAVED", GLUT_BITMAP_HELVETICA_12);
-	}
+    for (int i = 0; i < 3; ++i)
+    {
+        Fish swimmingFish = fish[i];
+        GetFishPosition(i, &swimmingFish.x, &swimmingFish.y);
+        DrawFish(swimmingFish, fishFound[i]);
+    }
+    DrawSubmarine();
+    if (photoFlashRemaining > 0.0f)
+    {
+        // A brief camera flash, then a viewfinder around the submarine.
+        Rect(400, 300, 800, 1.0f, 1.0f, 1.0f, 0.20f);
+        Rect(playerX - 48, playerY - 48, 12, 1.0f, 1.0f, 1.0f);
+        Rect(playerX + 48, playerY - 48, 12, 1.0f, 1.0f, 1.0f);
+        Rect(playerX - 48, playerY + 48, 12, 1.0f, 1.0f, 1.0f);
+        Rect(playerX + 48, playerY + 48, 12, 1.0f, 1.0f, 1.0f);
+        DrawText(playerX - 78, playerY - 76, "CLICK! " + lastDiscovery + " SAVED", GLUT_BITMAP_HELVETICA_12);
+    }
 
-	// Compact HUD: small square segments avoid covering the exploration area.
-	for (int i = 0; i < 10; ++i) {
-		float fill = oxygen / 10.0f;
-		float segmentX = 34.0f + static_cast<float>(i) * 22.0f;
-		if (i < fill) Rect(segmentX, 132.0f, 16.0f, .30f, .91f, .78f);
-		else Rect(segmentX, 132.0f, 16.0f, .08f, .19f, .28f);
-	}
-	std::ostringstream hud;
-	hud << "OXYGEN " << (int)oxygen << "%     DISCOVERED " << score << "/3";
-	DrawText(24, 40, "MOA'S LITTLE SEA ADVENTURE", GLUT_BITMAP_HELVETICA_18);
-	DrawText(24, 68, hud.str(), GLUT_BITMAP_HELVETICA_12);
-	DrawText(24, 94, "Move: WASD / Arrow keys     Photograph: SPACE", GLUT_BITMAP_HELVETICA_12);
-	for (int i = 0; i < 3; ++i) {
-		float fishX, fishY;
-		GetFishPosition(i, &fishX, &fishY);
-		float dx = playerX - fishX;
-		float dy = playerY - fishY;
-		if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f)
-			DrawText(275, 145, "SPACE - TAKE A PHOTO!", GLUT_BITMAP_HELVETICA_18);
-	}
-	if (score == 3) DrawText(255, 155, "ALL SEA FRIENDS DISCOVERED!", GLUT_BITMAP_HELVETICA_18);
-	renderingSceneToHDR = false;
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	DrawPostProcess();
-	SavePrototypePreview();
+    // Compact HUD: small square segments avoid covering the exploration area.
+    for (int i = 0; i < 10; ++i)
+    {
+        float fill = oxygen / 10.0f;
+        float segmentX = 34.0f + static_cast<float>(i) * 22.0f;
+        if (i < fill)
+            Rect(segmentX, 132.0f, 16.0f, .30f, .91f, .78f);
+        else
+            Rect(segmentX, 132.0f, 16.0f, .08f, .19f, .28f);
+    }
+    std::ostringstream hud;
+    hud << "OXYGEN " << (int)oxygen << "%     DISCOVERED " << score << "/3";
+    DrawText(24, 40, "MOA'S LITTLE SEA ADVENTURE", GLUT_BITMAP_HELVETICA_18);
+    DrawText(24, 68, hud.str(), GLUT_BITMAP_HELVETICA_12);
+    DrawText(24, 94, "Move: WASD / Arrow keys     Photograph: SPACE", GLUT_BITMAP_HELVETICA_12);
+    for (int i = 0; i < 3; ++i)
+    {
+        float fishX, fishY;
+        GetFishPosition(i, &fishX, &fishY);
+        float dx = playerX - fishX;
+        float dy = playerY - fishY;
+        if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f)
+            DrawText(275, 145, "SPACE - TAKE A PHOTO!", GLUT_BITMAP_HELVETICA_18);
+    }
+    if (score == 3)
+        DrawText(255, 155, "ALL SEA FRIENDS DISCOVERED!", GLUT_BITMAP_HELVETICA_18);
+    renderingSceneToHDR = false;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    DrawPostProcess();
+    SavePrototypePreview();
 
-	glutSwapBuffers();
+    glutSwapBuffers();
 }
 
 void Idle(void)
 {
-	int now = glutGet(GLUT_ELAPSED_TIME);
-	if (lastTick != 0) {
-		float elapsedSeconds = (now - lastTick) * 0.001f;
-		gameTimeSeconds += elapsedSeconds;
-		oxygen -= elapsedSeconds * 1.8f;
-		photoFlashRemaining -= elapsedSeconds;
-		if (photoFlashRemaining < 0.0f) photoFlashRemaining = 0.0f;
-		if (oxygen <= 0.0f) {
-			oxygen = 100.0f;
-			playerX = 400.0f;
-			playerY = 285.0f;
-		}
-	}
-	lastTick = now;
-	RenderScene();
+    int now = glutGet(GLUT_ELAPSED_TIME);
+    if (lastTick != 0)
+    {
+        float elapsedSeconds = (now - lastTick) * 0.001f;
+        gameTimeSeconds += elapsedSeconds;
+        oxygen -= elapsedSeconds * 1.8f;
+        photoFlashRemaining -= elapsedSeconds;
+        if (photoFlashRemaining < 0.0f)
+            photoFlashRemaining = 0.0f;
+        if (oxygen <= 0.0f)
+        {
+            oxygen = 100.0f;
+            playerX = 400.0f;
+            playerY = 285.0f;
+        }
+    }
+    lastTick = now;
+    RenderScene();
 }
 
 void MouseInput(int button, int state, int x, int y)
 {
-	RenderScene();
+    RenderScene();
 }
 
 void KeyInput(unsigned char key, int x, int y)
 {
-	const float speed = 15.0f;
-	if (key == 'w' || key == 'W') playerY -= speed;
-	if (key == 's' || key == 'S') playerY += speed;
-	if (key == 'a' || key == 'A') { playerX -= speed; playerFacingRight = false; }
-	if (key == 'd' || key == 'D') { playerX += speed; playerFacingRight = true; }
-	if (key == ' ') {
-		for (int i = 0; i < 3; ++i) {
-			float fishX, fishY;
-			GetFishPosition(i, &fishX, &fishY);
-			float dx = playerX - fishX;
-			float dy = playerY - fishY;
-			if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f) {
-				fishFound[i] = true;
-				score++;
-				lastDiscovery = fish[i].name;
-				photoFlashRemaining = 0.45f;
-				oxygen = (oxygen + 12.0f > 100.0f) ? 100.0f : oxygen + 12.0f;
-			}
-		}
-	}
-	if (key == 27) exit(0);
-	if (playerX < 35) playerX = 35; if (playerX > 765) playerX = 765;
-	if (playerY < 135) playerY = 135; if (playerY > 535) playerY = 535;
+    const float speed = 15.0f;
+    if (key == 'w' || key == 'W')
+        playerY -= speed;
+    if (key == 's' || key == 'S')
+        playerY += speed;
+    if (key == 'a' || key == 'A')
+    {
+        playerX -= speed;
+        playerFacingRight = false;
+    }
+    if (key == 'd' || key == 'D')
+    {
+        playerX += speed;
+        playerFacingRight = true;
+    }
+    if (key == ' ')
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            float fishX, fishY;
+            GetFishPosition(i, &fishX, &fishY);
+            float dx = playerX - fishX;
+            float dy = playerY - fishY;
+            if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f)
+            {
+                fishFound[i] = true;
+                score++;
+                lastDiscovery = fish[i].name;
+                photoFlashRemaining = 0.45f;
+                oxygen = (oxygen + 12.0f > 100.0f) ? 100.0f : oxygen + 12.0f;
+            }
+        }
+    }
+    if (key == 27)
+        exit(0);
+    if (playerX < 35)
+        playerX = 35;
+    if (playerX > 765)
+        playerX = 765;
+    if (playerY < 135)
+        playerY = 135;
+    if (playerY > 535)
+        playerY = 535;
 }
 
 void SpecialKeyInput(int key, int x, int y)
 {
-	if (key == GLUT_KEY_UP) KeyInput('w', x, y);
-	if (key == GLUT_KEY_DOWN) KeyInput('s', x, y);
-	if (key == GLUT_KEY_LEFT) KeyInput('a', x, y);
-	if (key == GLUT_KEY_RIGHT) KeyInput('d', x, y);
+    if (key == GLUT_KEY_UP)
+        KeyInput('w', x, y);
+    if (key == GLUT_KEY_DOWN)
+        KeyInput('s', x, y);
+    if (key == GLUT_KEY_LEFT)
+        KeyInput('a', x, y);
+    if (key == GLUT_KEY_RIGHT)
+        KeyInput('d', x, y);
 }
 
-int main(int argc, char **argv)
+int main(int argc, char** argv)
 {
-	// Initialize GL things
-	glutInit(&argc, argv);
-	glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
-	glutInitWindowPosition(0, 0);
-	glutInitWindowSize(WINDOW_W, WINDOW_H);
-	glutCreateWindow("Moa's Little Sea Adventure");
+    // Initialize GL things
+    glutInit(&argc, argv);
+    glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
+    glutInitWindowPosition(0, 0);
+    glutInitWindowSize(WINDOW_W, WINDOW_H);
+    glutCreateWindow("Moa's Little Sea Adventure");
 
-	glewInit();
-	if (glewIsSupported("GL_VERSION_3_0"))
-	{
-		std::cout << " GLEW Version is 3.0\n ";
-	}
-	else
-	{
-		std::cout << "GLEW 3.0 not supported\n ";
-	}
+    glewInit();
+    if (glewIsSupported("GL_VERSION_3_0"))
+    {
+        std::cout << " GLEW Version is 3.0\n ";
+    }
+    else
+    {
+        std::cout << "GLEW 3.0 not supported\n ";
+    }
 
-	// Initialize Renderer
-	g_Renderer = new Renderer(static_cast<int>(WORLD_W), static_cast<int>(WORLD_H));
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	InitializeSpriteRenderer();
-	InitializePostProcess();
-	if (!g_Renderer->IsInitialized())
-	{
-		std::cout << "Renderer could not be initialized.. \n";
-	}
+    // Initialize Renderer
+    g_Renderer = new Renderer(static_cast<int>(WORLD_W), static_cast<int>(WORLD_H));
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    InitializeSpriteRenderer();
+    InitializePostProcess();
+    if (!g_Renderer->IsInitialized())
+    {
+        std::cout << "Renderer could not be initialized.. \n";
+    }
 
-	glutDisplayFunc(RenderScene);
-	glutIdleFunc(Idle);
-	glutKeyboardFunc(KeyInput);
-	glutMouseFunc(MouseInput);
-	glutSpecialFunc(SpecialKeyInput);
+    glutDisplayFunc(RenderScene);
+    glutIdleFunc(Idle);
+    glutKeyboardFunc(KeyInput);
+    glutMouseFunc(MouseInput);
+    glutSpecialFunc(SpecialKeyInput);
 
-	glutMainLoop();
+    glutMainLoop();
 
-	delete g_Renderer;
+    delete g_Renderer;
 
     return 0;
 }
-
