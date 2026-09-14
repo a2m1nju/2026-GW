@@ -15,6 +15,7 @@ but WITHOUT ANY WARRANTY.
 
 #include "Renderer.h"
 #include <cmath>
+#include <algorithm>
 #include <sstream>
 #include <vector>
 #include <windows.h>
@@ -49,11 +50,61 @@ bool postProcessReady = false;
 bool renderingSceneToHDR = false;
 GLuint spriteTexture = 0;
 GLuint backgroundTexture = 0;
+GLuint levelTexture = 0;
 GLuint spriteShader = 0;
 GLuint spriteVBO = 0;
 bool spriteRendererReady = false;
 bool backgroundRendererReady = false;
+bool levelTextureReady = false;
 ULONG_PTR gdiplusToken = 0;
+
+enum class PickupType
+{
+    Soul,
+    Health,
+    Weapon,
+    Magnet
+};
+
+struct Enemy
+{
+    float x, y;
+    float health;
+    float speed;
+    float attackTimer;
+    int spriteIndex;
+};
+
+struct Projectile
+{
+    float x, y;
+    float vx, vy;
+    float life;
+    int damage;
+};
+
+struct Pickup
+{
+    float x, y;
+    PickupType type;
+};
+
+std::vector<Enemy> enemies;
+std::vector<Projectile> projectiles;
+std::vector<Pickup> pickups;
+float playerHealth = 100.0f;
+float playerMaxHealth = 100.0f;
+int playerLevel = 1;
+int playerExperience = 0;
+int experienceToNextLevel = 30;
+int projectileDamage = 2;
+float projectileCooldown = 0.85f;
+float projectileTimer = 0.0f;
+float spawnTimer = 0.0f;
+float magnetTimer = 0.0f;
+int enemiesSpawned = 0;
+int enemiesDefeated = 0;
+bool levelComplete = false;
 
 void BindSceneTarget()
 {
@@ -124,6 +175,36 @@ void InitializeSpriteRenderer()
         backgroundRendererReady = true;
     }
 
+    Gdiplus::Bitmap levelSprites(L"Assets/Level1Sprites.png");
+    if (levelSprites.GetLastStatus() == Gdiplus::Ok)
+    {
+        UINT levelWidth = levelSprites.GetWidth();
+        UINT levelHeight = levelSprites.GetHeight();
+        std::vector<unsigned char> levelPixels(levelWidth * levelHeight * 4);
+        for (UINT y = 0; y < levelHeight; ++y)
+        {
+            for (UINT x = 0; x < levelWidth; ++x)
+            {
+                Gdiplus::Color color;
+                levelSprites.GetPixel(x, y, &color);
+                size_t pixel = (static_cast<size_t>(y) * levelWidth + x) * 4;
+                levelPixels[pixel] = color.GetR();
+                levelPixels[pixel + 1] = color.GetG();
+                levelPixels[pixel + 2] = color.GetB();
+                levelPixels[pixel + 3] = color.GetA();
+            }
+        }
+        glGenTextures(1, &levelTexture);
+        glBindTexture(GL_TEXTURE_2D, levelTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, levelWidth, levelHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                     levelPixels.data());
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        levelTextureReady = true;
+    }
+
     const char* vertexSource =
         "#version 330\n"
         "in vec2 a_Position; in vec2 a_UV; out vec2 v_UV; uniform vec2 u_Position; uniform vec2 u_Size; uniform vec4 "
@@ -174,6 +255,38 @@ void DrawSprite(float x, float y, float width, float height, int spriteIndex, bo
     // GDI+ gives pixels top-to-bottom; invert V while sampling for OpenGL.
     glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, spriteEnd[spriteIndex], 0.0f);
     glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), flipX ? 1.0f : 0.0f);
+    GLint position = glGetAttribLocation(spriteShader, "a_Position");
+    GLint uv = glGetAttribLocation(spriteShader, "a_UV");
+    glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
+    glEnableVertexAttribArray(position);
+    glEnableVertexAttribArray(uv);
+    glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
+    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glDisableVertexAttribArray(position);
+    glDisableVertexAttribArray(uv);
+}
+
+void DrawLevelSprite(float x, float y, float width, float height, int spriteIndex, bool flipX = false)
+{
+    if (!spriteRendererReady || !levelTextureReady)
+        return;
+
+    BindSceneTarget();
+    glUseProgram(spriteShader);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, levelTexture);
+    glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
+    glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), (x - WORLD_W * .5f) * 2.0f / WORLD_W,
+                (WORLD_H * .5f - y) * 2.0f / WORLD_H);
+    glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), width * 2.0f / WORLD_W, height * 2.0f / WORLD_H);
+
+    const float segmentWidth = 1.0f / 6.0f;
+    float u0 = spriteIndex * segmentWidth + 0.006f;
+    float u1 = (spriteIndex + 1) * segmentWidth - 0.006f;
+    glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, u1, 0.0f);
+    glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), flipX ? 1.0f : 0.0f);
+
     GLint position = glGetAttribLocation(spriteShader, "a_Position");
     GLint uv = glGetAttribLocation(spriteShader, "a_UV");
     glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
@@ -346,6 +459,215 @@ void DrawSubmarine()
     DrawSprite(playerX, playerY, 145.0f, 150.0f, 0, playerFacingRight);
 }
 
+float DistanceSquared(float x1, float y1, float x2, float y2)
+{
+    float dx = x1 - x2;
+    float dy = y1 - y2;
+    return dx * dx + dy * dy;
+}
+
+void SpawnEnemy()
+{
+    if (enemiesSpawned >= 12)
+        return;
+
+    const bool spawnOnLeft = enemiesSpawned % 2 == 0;
+    Enemy enemy;
+    enemy.x = spawnOnLeft ? 55.0f : 745.0f;
+    enemy.y = 180.0f + static_cast<float>((enemiesSpawned * 73) % 320);
+    enemy.health = 4.0f + enemiesSpawned * 0.45f;
+    enemy.speed = 22.0f + enemiesSpawned * 1.2f;
+    enemy.attackTimer = 0.0f;
+    enemy.spriteIndex = enemiesSpawned % 3 == 0 ? 1 : 0;
+    enemies.push_back(enemy);
+    enemiesSpawned++;
+}
+
+void AddExperience(int amount)
+{
+    playerExperience += amount;
+    while (playerExperience >= experienceToNextLevel)
+    {
+        playerExperience -= experienceToNextLevel;
+        playerLevel++;
+        experienceToNextLevel += 20;
+        projectileDamage++;
+        projectileCooldown = std::max(0.24f, projectileCooldown - 0.08f);
+        playerMaxHealth += 15.0f;
+        playerHealth = std::min(playerMaxHealth, playerHealth + 20.0f);
+    }
+}
+
+void AddPickup(float x, float y, PickupType type)
+{
+    pickups.push_back({x, y, type});
+}
+
+void DefeatEnemy(size_t index)
+{
+    const Enemy defeated = enemies[index];
+    AddPickup(defeated.x, defeated.y, PickupType::Soul);
+    if (enemiesDefeated % 4 == 1)
+        AddPickup(defeated.x + 16.0f, defeated.y, PickupType::Weapon);
+    else if (enemiesDefeated % 4 == 2)
+        AddPickup(defeated.x, defeated.y + 16.0f, PickupType::Health);
+    else if (enemiesDefeated % 4 == 3)
+        AddPickup(defeated.x - 16.0f, defeated.y, PickupType::Magnet);
+    enemies.erase(enemies.begin() + index);
+    enemiesDefeated++;
+    if (enemiesDefeated >= 12)
+        levelComplete = true;
+}
+
+void ApplyPickup(PickupType type)
+{
+    if (type == PickupType::Soul)
+        AddExperience(12);
+    else if (type == PickupType::Health)
+        playerHealth = std::min(playerMaxHealth, playerHealth + 30.0f);
+    else if (type == PickupType::Weapon)
+        projectileDamage += 2;
+    else if (type == PickupType::Magnet)
+        magnetTimer = 8.0f;
+}
+
+void UpdateLevel(float elapsedSeconds)
+{
+    if (!levelComplete)
+    {
+        spawnTimer -= elapsedSeconds;
+        if (spawnTimer <= 0.0f && enemies.size() < 4)
+        {
+            SpawnEnemy();
+            spawnTimer = 1.8f;
+        }
+    }
+
+    projectileTimer -= elapsedSeconds;
+    if (projectileTimer <= 0.0f && !enemies.empty() && !levelComplete)
+    {
+        int nearestIndex = -1;
+        float nearestDistance = 300.0f * 300.0f;
+        for (size_t i = 0; i < enemies.size(); ++i)
+        {
+            float distance = DistanceSquared(playerX, playerY, enemies[i].x, enemies[i].y);
+            if (distance < nearestDistance)
+            {
+                nearestDistance = distance;
+                nearestIndex = static_cast<int>(i);
+            }
+        }
+        if (nearestIndex >= 0)
+        {
+            float dx = enemies[nearestIndex].x - playerX;
+            float dy = enemies[nearestIndex].y - playerY;
+            float length = std::max(1.0f, sqrtf(dx * dx + dy * dy));
+            projectiles.push_back(
+                {playerX, playerY, dx / length * 330.0f, dy / length * 330.0f, 1.35f, projectileDamage});
+            projectileTimer = projectileCooldown;
+        }
+    }
+
+    for (Enemy& enemy : enemies)
+    {
+        float dx = playerX - enemy.x;
+        float dy = playerY - enemy.y;
+        float length = std::max(1.0f, sqrtf(dx * dx + dy * dy));
+        if (length > 48.0f)
+        {
+            enemy.x += dx / length * enemy.speed * elapsedSeconds;
+            enemy.y += dy / length * enemy.speed * elapsedSeconds;
+        }
+        else
+        {
+            enemy.attackTimer -= elapsedSeconds;
+            if (enemy.attackTimer <= 0.0f)
+            {
+                playerHealth -= 8.0f;
+                enemy.attackTimer = 1.15f;
+            }
+        }
+    }
+
+    for (Projectile& projectile : projectiles)
+    {
+        projectile.x += projectile.vx * elapsedSeconds;
+        projectile.y += projectile.vy * elapsedSeconds;
+        projectile.life -= elapsedSeconds;
+        for (size_t i = 0; i < enemies.size(); ++i)
+        {
+            if (DistanceSquared(projectile.x, projectile.y, enemies[i].x, enemies[i].y) < 34.0f * 34.0f)
+            {
+                enemies[i].health -= projectile.damage;
+                projectile.life = 0.0f;
+                if (enemies[i].health <= 0.0f)
+                    DefeatEnemy(i);
+                break;
+            }
+        }
+    }
+    projectiles.erase(std::remove_if(projectiles.begin(), projectiles.end(),
+                                     [](const Projectile& projectile) { return projectile.life <= 0.0f; }),
+                      projectiles.end());
+
+    magnetTimer = std::max(0.0f, magnetTimer - elapsedSeconds);
+    for (size_t i = 0; i < pickups.size();)
+    {
+        Pickup& pickup = pickups[i];
+        float dx = playerX - pickup.x;
+        float dy = playerY - pickup.y;
+        float length = std::max(1.0f, sqrtf(dx * dx + dy * dy));
+        float pickupRange = magnetTimer > 0.0f ? 220.0f : 38.0f;
+        if (length < pickupRange)
+        {
+            pickup.x += dx / length * (magnetTimer > 0.0f ? 260.0f : 0.0f) * elapsedSeconds;
+            pickup.y += dy / length * (magnetTimer > 0.0f ? 260.0f : 0.0f) * elapsedSeconds;
+        }
+        if (length < 24.0f)
+        {
+            ApplyPickup(pickup.type);
+            pickups.erase(pickups.begin() + i);
+        }
+        else
+            ++i;
+    }
+
+    if (playerHealth <= 0.0f)
+    {
+        playerHealth = playerMaxHealth;
+        playerX = 400.0f;
+        playerY = 285.0f;
+        enemies.clear();
+        projectiles.clear();
+    }
+}
+
+void DrawLevelEntities()
+{
+    for (const Pickup& pickup : pickups)
+    {
+        int spriteIndex = pickup.type == PickupType::Soul     ? 2
+                          : pickup.type == PickupType::Health ? 3
+                          : pickup.type == PickupType::Weapon ? 4
+                                                              : 5;
+        DrawLevelSprite(pickup.x, pickup.y, 48.0f, 56.0f, spriteIndex);
+    }
+    for (const Enemy& enemy : enemies)
+    {
+        bool faceLeft = enemy.x > playerX;
+        DrawLevelSprite(enemy.x, enemy.y, 88.0f, 96.0f, enemy.spriteIndex, faceLeft);
+        int healthSegments = std::max(1, static_cast<int>(ceilf(enemy.health / 2.0f)));
+        for (int i = 0; i < 4; ++i)
+        {
+            float segmentX = enemy.x - 14.0f + i * 9.0f;
+            Rect(segmentX, enemy.y - 55.0f, 6.0f, i < healthSegments ? .94f : .16f, i < healthSegments ? .28f : .12f,
+                 i < healthSegments ? .35f : .20f);
+        }
+    }
+    for (const Projectile& projectile : projectiles)
+        Rect(projectile.x, projectile.y, 11.0f, 1.0f, .85f, .30f);
+}
+
 void DrawCoral(float x, float y, float r, float g, float b)
 {
     Rect(x, y, 28, r, g, b);
@@ -375,7 +697,7 @@ void DrawWaterAnimation()
 
 void SavePrototypePreview()
 {
-    if (screenshotSaved)
+    if (screenshotSaved || gameTimeSeconds < 3.0f)
         return;
     std::vector<unsigned char> pixels(WINDOW_W * WINDOW_H * 3);
     glReadPixels(0, 0, WINDOW_W, WINDOW_H, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
@@ -411,12 +733,7 @@ void RenderScene(void)
     // The generated underwater background remains static during gameplay.
     DrawBackground();
 
-    for (int i = 0; i < 3; ++i)
-    {
-        Fish swimmingFish = fish[i];
-        GetFishPosition(i, &swimmingFish.x, &swimmingFish.y);
-        DrawFish(swimmingFish, fishFound[i]);
-    }
+    DrawLevelEntities();
     DrawSubmarine();
     if (photoFlashRemaining > 0.0f)
     {
@@ -429,32 +746,39 @@ void RenderScene(void)
         DrawText(playerX - 78, playerY - 76, "CLICK! " + lastDiscovery + " SAVED", GLUT_BITMAP_HELVETICA_12);
     }
 
-    // Compact HUD: small square segments avoid covering the exploration area.
+    // Level 1 HUD: health, experience, level and farming progress.
     for (int i = 0; i < 10; ++i)
     {
-        float fill = oxygen / 10.0f;
+        float fill = playerHealth / playerMaxHealth * 10.0f;
         float segmentX = 34.0f + static_cast<float>(i) * 22.0f;
         if (i < fill)
-            Rect(segmentX, 132.0f, 16.0f, .30f, .91f, .78f);
+            Rect(segmentX, 132.0f, 16.0f, .98f, .34f, .40f);
         else
             Rect(segmentX, 132.0f, 16.0f, .08f, .19f, .28f);
     }
-    std::ostringstream hud;
-    hud << "OXYGEN " << (int)oxygen << "%     DISCOVERED " << score << "/3";
-    DrawText(24, 40, "MOA'S LITTLE SEA ADVENTURE", GLUT_BITMAP_HELVETICA_18);
-    DrawText(24, 68, hud.str(), GLUT_BITMAP_HELVETICA_12);
-    DrawText(24, 94, "Move: WASD / Arrow keys     Photograph: SPACE", GLUT_BITMAP_HELVETICA_12);
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 10; ++i)
     {
-        float fishX, fishY;
-        GetFishPosition(i, &fishX, &fishY);
-        float dx = playerX - fishX;
-        float dy = playerY - fishY;
-        if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f)
-            DrawText(275, 145, "SPACE - TAKE A PHOTO!", GLUT_BITMAP_HELVETICA_18);
+        float fill = static_cast<float>(playerExperience) / experienceToNextLevel * 10.0f;
+        float segmentX = 34.0f + static_cast<float>(i) * 22.0f;
+        if (i < fill)
+            Rect(segmentX, 154.0f, 16.0f, .98f, .82f, .26f);
+        else
+            Rect(segmentX, 154.0f, 16.0f, .08f, .19f, .28f);
     }
-    if (score == 3)
-        DrawText(255, 155, "ALL SEA FRIENDS DISCOVERED!", GLUT_BITMAP_HELVETICA_18);
+    std::ostringstream hud;
+    hud << "HP " << static_cast<int>(playerHealth) << "/" << static_cast<int>(playerMaxHealth) << "  LV." << playerLevel
+        << "  XP " << playerExperience << "/" << experienceToNextLevel;
+    DrawText(24, 40, "LEVEL 1 - CORAL FARMING GROUNDS", GLUT_BITMAP_HELVETICA_18);
+    DrawText(24, 68, hud.str(), GLUT_BITMAP_HELVETICA_12);
+    DrawText(24, 94, "MOVE: WASD / ARROWS    AUTO AIM: ACTIVE", GLUT_BITMAP_HELVETICA_12);
+    std::ostringstream progress;
+    progress << "DEFEATED " << enemiesDefeated << "/12    DMG " << projectileDamage << "    FIRE " << projectileCooldown
+             << "s";
+    DrawText(24, 181, progress.str(), GLUT_BITMAP_HELVETICA_12);
+    if (magnetTimer > 0.0f)
+        DrawText(24, 204, "MAGNET ACTIVE", GLUT_BITMAP_HELVETICA_12);
+    if (levelComplete)
+        DrawText(265, 145, "LEVEL 1 COMPLETE! FARMING MASTERED", GLUT_BITMAP_HELVETICA_18);
     renderingSceneToHDR = false;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     DrawPostProcess();
@@ -470,16 +794,10 @@ void Idle(void)
     {
         float elapsedSeconds = (now - lastTick) * 0.001f;
         gameTimeSeconds += elapsedSeconds;
-        oxygen -= elapsedSeconds * 1.8f;
+        UpdateLevel(elapsedSeconds);
         photoFlashRemaining -= elapsedSeconds;
         if (photoFlashRemaining < 0.0f)
             photoFlashRemaining = 0.0f;
-        if (oxygen <= 0.0f)
-        {
-            oxygen = 100.0f;
-            playerX = 400.0f;
-            playerY = 285.0f;
-        }
     }
     lastTick = now;
     RenderScene();
@@ -506,24 +824,6 @@ void KeyInput(unsigned char key, int x, int y)
     {
         playerX += speed;
         playerFacingRight = true;
-    }
-    if (key == ' ')
-    {
-        for (int i = 0; i < 3; ++i)
-        {
-            float fishX, fishY;
-            GetFishPosition(i, &fishX, &fishY);
-            float dx = playerX - fishX;
-            float dy = playerY - fishY;
-            if (!fishFound[i] && dx * dx + dy * dy < 95.0f * 95.0f)
-            {
-                fishFound[i] = true;
-                score++;
-                lastDiscovery = fish[i].name;
-                photoFlashRemaining = 0.45f;
-                oxygen = (oxygen + 12.0f > 100.0f) ? 100.0f : oxygen + 12.0f;
-            }
-        }
     }
     if (key == 27)
         exit(0);
