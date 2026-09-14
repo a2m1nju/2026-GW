@@ -46,9 +46,11 @@ GLuint postProcessVBO = 0;
 bool postProcessReady = false;
 bool renderingSceneToHDR = false;
 GLuint spriteTexture = 0;
+GLuint backgroundTexture = 0;
 GLuint spriteShader = 0;
 GLuint spriteVBO = 0;
 bool spriteRendererReady = false;
+bool backgroundRendererReady = false;
 ULONG_PTR gdiplusToken = 0;
 
 void BindSceneTarget()
@@ -84,6 +86,30 @@ void InitializeSpriteRenderer()
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
+	Gdiplus::Bitmap background(L"Assets/OceanBackground.png");
+	if (background.GetLastStatus() == Gdiplus::Ok) {
+		UINT backgroundWidth = background.GetWidth();
+		UINT backgroundHeight = background.GetHeight();
+		std::vector<unsigned char> backgroundPixels(backgroundWidth * backgroundHeight * 4);
+		for (UINT y = 0; y < backgroundHeight; ++y) {
+			for (UINT x = 0; x < backgroundWidth; ++x) {
+				Gdiplus::Color color;
+				background.GetPixel(x, y, &color);
+				size_t pixel = (static_cast<size_t>(y) * backgroundWidth + x) * 4;
+				backgroundPixels[pixel] = color.GetR(); backgroundPixels[pixel + 1] = color.GetG();
+				backgroundPixels[pixel + 2] = color.GetB(); backgroundPixels[pixel + 3] = color.GetA();
+			}
+		}
+		glGenTextures(1, &backgroundTexture);
+		glBindTexture(GL_TEXTURE_2D, backgroundTexture);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, backgroundWidth, backgroundHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, backgroundPixels.data());
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		backgroundRendererReady = true;
+	}
+
 	const char* vertexSource =
 		"#version 330\n"
 		"in vec2 a_Position; in vec2 a_UV; out vec2 v_UV; uniform vec2 u_Position; uniform vec2 u_Size; uniform vec4 u_UVRect;\n"
@@ -117,9 +143,32 @@ void DrawSprite(float x, float y, float width, float height, int spriteIndex)
 	glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
 	glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), (x - WORLD_W * .5f) * 2.0f / WORLD_W, (WORLD_H * .5f - y) * 2.0f / WORLD_H);
 	glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), width * 2.0f / WORLD_W, height * 2.0f / WORLD_H);
-	float u0 = spriteIndex * 0.25f;
+	const float spriteStart[] = { 0.015f, 0.290f, 0.530f, 0.760f };
+	const float spriteEnd[] = { 0.265f, 0.505f, 0.720f, 0.985f };
+	float u0 = spriteStart[spriteIndex];
 	// GDI+ gives pixels top-to-bottom; invert V while sampling for OpenGL.
-	glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, u0 + 0.25f, 0.0f);
+	glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, spriteEnd[spriteIndex], 0.0f);
+	GLint position = glGetAttribLocation(spriteShader, "a_Position");
+	GLint uv = glGetAttribLocation(spriteShader, "a_UV");
+	glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
+	glEnableVertexAttribArray(position); glEnableVertexAttribArray(uv);
+	glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
+	glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glDisableVertexAttribArray(position); glDisableVertexAttribArray(uv);
+}
+
+void DrawBackground()
+{
+	if (!spriteRendererReady || !backgroundRendererReady) return;
+	BindSceneTarget();
+	glUseProgram(spriteShader);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, backgroundTexture);
+	glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
+	glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), 0.0f, 0.0f);
+	glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), 2.0f, 2.0f);
+	glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), 0.0f, 1.0f, 1.0f, 0.0f);
 	GLint position = glGetAttribLocation(spriteShader, "a_Position");
 	GLint uv = glGetAttribLocation(spriteShader, "a_UV");
 	glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
@@ -318,19 +367,9 @@ void RenderScene(void)
 	glClearColor(0.04f, 0.25f, 0.44f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-	// Layered sea: background, shafts of light, seabed and small bubbles.
-	Rect(400, 300, 800, .04f, .25f, .44f);
-	Rect(130, 370, 170, .08f, .39f, .58f, .45f);
-	Rect(380, 410, 120, .07f, .34f, .54f, .35f);
-	Rect(680, 360, 150, .08f, .38f, .57f, .35f);
-	Rect(400, 560, 800, .12f, .43f, .43f);
+	// Generated 8-bit underwater background, with a few moving particles layered above it.
+	DrawBackground();
 	DrawWaterAnimation();
-	DrawCoral(85, 530, .96f, .39f, .43f);
-	DrawCoral(710, 520, .95f, .54f, .20f);
-	DrawCoral(650, 545, .53f, .31f, .71f);
-	Rect(120, 350, 8, .72f, .94f, 1.0f, .7f);
-	Rect(710, 300, 6, .72f, .94f, 1.0f, .7f);
-	Rect(280, 155, 5, .72f, .94f, 1.0f, .7f);
 
 	for (int i = 0; i < 3; ++i) {
 		Fish swimmingFish = fish[i];
