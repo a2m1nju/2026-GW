@@ -31,6 +31,7 @@ const float WORLD_W = 800.0f;
 const float WORLD_H = 600.0f;
 float playerX = 400.0f;
 float playerY = 285.0f;
+bool playerFacingLeft = false;
 float oxygen = 100.0f;
 int score = 0;
 bool fishFound[3] = { false, false, false };
@@ -112,8 +113,8 @@ void InitializeSpriteRenderer()
 
 	const char* vertexSource =
 		"#version 330\n"
-		"in vec2 a_Position; in vec2 a_UV; out vec2 v_UV; uniform vec2 u_Position; uniform vec2 u_Size; uniform vec4 u_UVRect;\n"
-		"void main(){ v_UV = mix(u_UVRect.xy, u_UVRect.zw, a_UV); gl_Position = vec4(a_Position * u_Size + u_Position, 0.0, 1.0); }\n";
+		"in vec2 a_Position; in vec2 a_UV; out vec2 v_UV; uniform vec2 u_Position; uniform vec2 u_Size; uniform vec4 u_UVRect; uniform float u_FlipX;\n"
+		"void main(){ vec2 uv = a_UV; if (u_FlipX > 0.5) uv.x = 1.0 - uv.x; v_UV = mix(u_UVRect.xy, u_UVRect.zw, uv); gl_Position = vec4(a_Position * u_Size + u_Position, 0.0, 1.0); }\n";
 	const char* fragmentSource =
 		"#version 330\n"
 		"in vec2 v_UV; out vec4 FragColor; uniform sampler2D u_Sprite;\n"
@@ -133,7 +134,7 @@ void InitializeSpriteRenderer()
 	spriteRendererReady = true;
 }
 
-void DrawSprite(float x, float y, float width, float height, int spriteIndex)
+void DrawSprite(float x, float y, float width, float height, int spriteIndex, bool flipX = false)
 {
 	if (!spriteRendererReady) return;
 	BindSceneTarget();
@@ -148,6 +149,7 @@ void DrawSprite(float x, float y, float width, float height, int spriteIndex)
 	float u0 = spriteStart[spriteIndex];
 	// GDI+ gives pixels top-to-bottom; invert V while sampling for OpenGL.
 	glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, spriteEnd[spriteIndex], 0.0f);
+	glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), flipX ? 1.0f : 0.0f);
 	GLint position = glGetAttribLocation(spriteShader, "a_Position");
 	GLint uv = glGetAttribLocation(spriteShader, "a_UV");
 	glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
@@ -302,7 +304,7 @@ void DrawFish(const Fish& f, bool found)
 
 void DrawSubmarine()
 {
-	DrawSprite(playerX, playerY, 145.0f, 150.0f, 0);
+	DrawSprite(playerX, playerY, 145.0f, 150.0f, 0, playerFacingLeft);
 }
 
 void DrawCoral(float x, float y, float r, float g, float b)
@@ -445,8 +447,8 @@ void KeyInput(unsigned char key, int x, int y)
 	const float speed = 15.0f;
 	if (key == 'w' || key == 'W') playerY -= speed;
 	if (key == 's' || key == 'S') playerY += speed;
-	if (key == 'a' || key == 'A') playerX -= speed;
-	if (key == 'd' || key == 'D') playerX += speed;
+	if (key == 'a' || key == 'A') { playerX -= speed; playerFacingLeft = true; }
+	if (key == 'd' || key == 'D') { playerX += speed; playerFacingLeft = false; }
 	if (key == ' ') {
 		for (int i = 0; i < 3; ++i) {
 			float fishX, fishY;
