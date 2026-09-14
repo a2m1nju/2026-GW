@@ -281,9 +281,12 @@ void DrawLevelSprite(float x, float y, float width, float height, int spriteInde
                 (WORLD_H * .5f - y) * 2.0f / WORLD_H);
     glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), width * 2.0f / WORLD_W, height * 2.0f / WORLD_H);
 
-    const float segmentWidth = 1.0f / 6.0f;
-    float u0 = spriteIndex * segmentWidth + 0.006f;
-    float u1 = (spriteIndex + 1) * segmentWidth - 0.006f;
+    // Each generated sprite has a different width; crop from its real sheet bounds,
+    // rather than splitting the sheet into six equal pieces.
+    const float spriteStart[] = {0.002f, 0.215f, 0.400f, 0.535f, 0.690f, 0.810f};
+    const float spriteEnd[] = {0.205f, 0.380f, 0.520f, 0.675f, 0.790f, 0.995f};
+    float u0 = spriteStart[spriteIndex];
+    float u1 = spriteEnd[spriteIndex];
     glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, u1, 0.0f);
     glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), flipX ? 1.0f : 0.0f);
 
