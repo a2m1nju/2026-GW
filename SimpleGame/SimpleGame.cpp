@@ -17,6 +17,7 @@ but WITHOUT ANY WARRANTY.
 #include <cmath>
 #include <algorithm>
 #include <sstream>
+#include <unordered_map>
 #include <vector>
 #include <windows.h>
 #include <objidl.h>
@@ -57,6 +58,14 @@ bool spriteRendererReady = false;
 bool backgroundRendererReady = false;
 bool levelTextureReady = false;
 ULONG_PTR gdiplusToken = 0;
+
+struct CachedMesh
+{
+    GLuint vbo = 0;
+    GLsizei vertexCount = 0;
+};
+
+std::unordered_map<std::string, CachedMesh> meshCache;
 
 enum class PickupType
 {
@@ -112,6 +121,68 @@ void BindSceneTarget()
 {
     if (postProcessReady && renderingSceneToHDR)
         glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+}
+
+std::string ReadTextFile(const char* filePath)
+{
+    std::ifstream file(filePath);
+    if (!file.is_open())
+    {
+        std::cout << "Failed to load shader: " << filePath << "\n";
+        return {};
+    }
+
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+GLuint CompileShader(GLenum type, const std::string& source, const char* filePath)
+{
+    GLuint shader = glCreateShader(type);
+    const char* shaderSource = source.c_str();
+    glShaderSource(shader, 1, &shaderSource, nullptr);
+    glCompileShader(shader);
+
+    GLint success = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
+    if (!success)
+    {
+        char log[1024];
+        glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+        std::cout << "Shader compile error (" << filePath << "): " << log << "\n";
+    }
+    return shader;
+}
+
+GLuint LoadShaderProgram(const char* vertexPath, const char* fragmentPath)
+{
+    const std::string vertexSource = ReadTextFile(vertexPath);
+    const std::string fragmentSource = ReadTextFile(fragmentPath);
+    if (vertexSource.empty() || fragmentSource.empty())
+        return 0;
+
+    GLuint vertexShader = CompileShader(GL_VERTEX_SHADER, vertexSource, vertexPath);
+    GLuint fragmentShader = CompileShader(GL_FRAGMENT_SHADER, fragmentSource, fragmentPath);
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vertexShader);
+    glAttachShader(program, fragmentShader);
+    glLinkProgram(program);
+    glDeleteShader(vertexShader);
+    glDeleteShader(fragmentShader);
+    return program;
+}
+
+const CachedMesh& CacheMesh(const std::string& name, const float* vertices, size_t byteSize, GLsizei vertexCount)
+{
+    const auto existing = meshCache.find(name);
+    if (existing != meshCache.end())
+        return existing->second;
+
+    CachedMesh mesh;
+    mesh.vertexCount = vertexCount;
+    glGenBuffers(1, &mesh.vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
+    glBufferData(GL_ARRAY_BUFFER, byteSize, vertices, GL_STATIC_DRAW);
+    return meshCache.emplace(name, mesh).first->second;
 }
 
 void InitializeSpriteRenderer()
@@ -207,36 +278,11 @@ void InitializeSpriteRenderer()
         levelTextureReady = true;
     }
 
-    const char* vertexSource =
-        "#version 330\n"
-        "in vec2 a_Position; in vec2 a_UV; out vec2 v_UV; uniform vec2 u_Position; uniform vec2 u_Size; uniform vec4 "
-        "u_UVRect; uniform float u_FlipX;\n"
-        "void main(){ vec2 uv = a_UV; if (u_FlipX > 0.5) uv.x = 1.0 - uv.x; v_UV = mix(u_UVRect.xy, u_UVRect.zw, uv); "
-        "gl_Position = vec4(a_Position * u_Size + u_Position, 0.0, 1.0); }\n";
-    const char* fragmentSource = "#version 330\n"
-                                 "in vec2 v_UV; out vec4 FragColor; uniform sampler2D u_Sprite;\n"
-                                 "void main(){ FragColor = texture(u_Sprite, v_UV); }\n";
-    auto compile = [](GLenum type, const char* source)
-    {
-        GLuint shader = glCreateShader(type);
-        glShaderSource(shader, 1, &source, nullptr);
-        glCompileShader(shader);
-        return shader;
-    };
-    GLuint vertexShader = compile(GL_VERTEX_SHADER, vertexSource);
-    GLuint fragmentShader = compile(GL_FRAGMENT_SHADER, fragmentSource);
-    spriteShader = glCreateProgram();
-    glAttachShader(spriteShader, vertexShader);
-    glAttachShader(spriteShader, fragmentShader);
-    glLinkProgram(spriteShader);
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
+    spriteShader = LoadShaderProgram("./Shaders/Sprite.vs", "./Shaders/Sprite.fs");
     float quad[] = {-0.5f, -0.5f, 0.f, 0.f, 0.5f, -0.5f, 1.f, 0.f, 0.5f,  0.5f, 1.f, 1.f,
                     -0.5f, -0.5f, 0.f, 0.f, 0.5f, 0.5f,  1.f, 1.f, -0.5f, 0.5f, 0.f, 1.f};
-    glGenBuffers(1, &spriteVBO);
-    glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
-    spriteRendererReady = true;
+    spriteVBO = CacheMesh("SpriteQuad", quad, sizeof(quad), 6).vbo;
+    spriteRendererReady = spriteShader != 0;
 }
 
 void DrawSprite(float x, float y, float width, float height, int spriteIndex, bool flipX = false)
@@ -331,46 +377,7 @@ void DrawBackground()
 
 GLuint CompilePostProcessShader()
 {
-    const char* vertexSource = "#version 330\n"
-                               "in vec2 a_Position; in vec2 a_UV; out vec2 v_UV;\n"
-                               "void main() { v_UV = a_UV; gl_Position = vec4(a_Position, 0.0, 1.0); }\n";
-    const char* fragmentSource =
-        "#version 330\n"
-        "in vec2 v_UV; out vec4 FragColor; uniform sampler2D u_HDRScene; uniform float u_Exposure;\n"
-        "void main() {\n"
-        "  vec3 hdr = texture(u_HDRScene, v_UV).rgb;\n"
-        "  vec3 mapped = vec3(1.0) - exp(-hdr * u_Exposure);\n"
-        "  mapped = pow(mapped, vec3(1.0 / 2.2));\n"
-        "  float distanceFromCentre = length((v_UV - vec2(0.5)) * vec2(1.15, 1.0));\n"
-        "  float vignette = 1.0 - smoothstep(0.34, 0.78, distanceFromCentre);\n"
-        "  mapped *= mix(0.42, 1.0, vignette);\n"
-        "  FragColor = vec4(mapped, 1.0);\n"
-        "}\n";
-
-    auto compile = [](GLenum type, const char* source)
-    {
-        GLuint shader = glCreateShader(type);
-        glShaderSource(shader, 1, &source, nullptr);
-        glCompileShader(shader);
-        GLint ok = 0;
-        glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-        if (!ok)
-        {
-            char log[512];
-            glGetShaderInfoLog(shader, 512, nullptr, log);
-            std::cout << log << "\n";
-        }
-        return shader;
-    };
-    GLuint vertexShader = compile(GL_VERTEX_SHADER, vertexSource);
-    GLuint fragmentShader = compile(GL_FRAGMENT_SHADER, fragmentSource);
-    GLuint program = glCreateProgram();
-    glAttachShader(program, vertexShader);
-    glAttachShader(program, fragmentShader);
-    glLinkProgram(program);
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
-    return program;
+    return LoadShaderProgram("./Shaders/PostProcess.vs", "./Shaders/PostProcess.fs");
 }
 
 void InitializePostProcess()
@@ -389,9 +396,7 @@ void InitializePostProcess()
     postProcessShader = CompilePostProcessShader();
     float screenQuad[] = {-1.f, -1.f, 0.f, 0.f, 1.f, -1.f, 1.f, 0.f, 1.f,  1.f, 1.f, 1.f,
                           -1.f, -1.f, 0.f, 0.f, 1.f, 1.f,  1.f, 1.f, -1.f, 1.f, 0.f, 1.f};
-    glGenBuffers(1, &postProcessVBO);
-    glBindBuffer(GL_ARRAY_BUFFER, postProcessVBO);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(screenQuad), screenQuad, GL_STATIC_DRAW);
+    postProcessVBO = CacheMesh("PostProcessQuad", screenQuad, sizeof(screenQuad), 6).vbo;
 }
 
 void DrawPostProcess()
