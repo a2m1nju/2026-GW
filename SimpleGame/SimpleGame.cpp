@@ -102,6 +102,8 @@ float projectileCooldown = 0.85f;
 float projectileTimer = 0.0f;
 float spawnTimer = 0.0f;
 float magnetTimer = 0.0f;
+float dashCooldown = 0.0f;
+float dashFlashTimer = 0.0f;
 int enemiesSpawned = 0;
 int enemiesDefeated = 0;
 bool levelComplete = false;
@@ -536,6 +538,8 @@ void ApplyPickup(PickupType type)
 
 void UpdateLevel(float elapsedSeconds)
 {
+    dashCooldown = std::max(0.0f, dashCooldown - elapsedSeconds);
+    dashFlashTimer = std::max(0.0f, dashFlashTimer - elapsedSeconds);
     if (!levelComplete)
     {
         spawnTimer -= elapsedSeconds;
@@ -671,6 +675,23 @@ void DrawLevelEntities()
         Rect(projectile.x, projectile.y, 11.0f, 1.0f, .85f, .30f);
 }
 
+void MovePlayer(float directionX, float directionY)
+{
+    const float baseMoveDistance = 24.0f;
+    playerX += directionX * baseMoveDistance;
+    playerY += directionY * baseMoveDistance;
+
+    const bool shiftHeld = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
+    if (shiftHeld && dashCooldown <= 0.0f)
+    {
+        const float dashDistance = 92.0f;
+        playerX += directionX * dashDistance;
+        playerY += directionY * dashDistance;
+        dashCooldown = 1.15f;
+        dashFlashTimer = 0.18f;
+    }
+}
+
 void DrawCoral(float x, float y, float r, float g, float b)
 {
     Rect(x, y, 28, r, g, b);
@@ -738,6 +759,11 @@ void RenderScene(void)
 
     DrawLevelEntities();
     DrawSubmarine();
+    if (dashFlashTimer > 0.0f)
+    {
+        Rect(playerX - (playerFacingRight ? 68.0f : -68.0f), playerY, 20.0f, .55f, .95f, 1.0f, .70f);
+        Rect(playerX - (playerFacingRight ? 92.0f : -92.0f), playerY, 12.0f, .55f, .95f, 1.0f, .50f);
+    }
     if (photoFlashRemaining > 0.0f)
     {
         // A brief camera flash, then a viewfinder around the submarine.
@@ -773,13 +799,17 @@ void RenderScene(void)
         << "  XP " << playerExperience << "/" << experienceToNextLevel;
     DrawText(24, 40, "LEVEL 1 - CORAL FARMING GROUNDS", GLUT_BITMAP_HELVETICA_18);
     DrawText(24, 68, hud.str(), GLUT_BITMAP_HELVETICA_12);
-    DrawText(24, 94, "MOVE: WASD / ARROWS    AUTO AIM: ACTIVE", GLUT_BITMAP_HELVETICA_12);
+    DrawText(24, 94, "MOVE: WASD / ARROWS    DASH: SHIFT + MOVE    AUTO AIM: ACTIVE", GLUT_BITMAP_HELVETICA_12);
     std::ostringstream progress;
     progress << "DEFEATED " << enemiesDefeated << "/12    DMG " << projectileDamage << "    FIRE " << projectileCooldown
              << "s";
     DrawText(24, 181, progress.str(), GLUT_BITMAP_HELVETICA_12);
     if (magnetTimer > 0.0f)
         DrawText(24, 204, "MAGNET ACTIVE", GLUT_BITMAP_HELVETICA_12);
+    if (dashCooldown <= 0.0f)
+        DrawText(24, 227, "DASH READY", GLUT_BITMAP_HELVETICA_12);
+    else
+        DrawText(24, 227, "DASH RECHARGING", GLUT_BITMAP_HELVETICA_12);
     if (levelComplete)
         DrawText(265, 145, "LEVEL 1 COMPLETE! FARMING MASTERED", GLUT_BITMAP_HELVETICA_18);
     renderingSceneToHDR = false;
@@ -813,19 +843,18 @@ void MouseInput(int button, int state, int x, int y)
 
 void KeyInput(unsigned char key, int x, int y)
 {
-    const float speed = 15.0f;
     if (key == 'w' || key == 'W')
-        playerY -= speed;
+        MovePlayer(0.0f, -1.0f);
     if (key == 's' || key == 'S')
-        playerY += speed;
+        MovePlayer(0.0f, 1.0f);
     if (key == 'a' || key == 'A')
     {
-        playerX -= speed;
+        MovePlayer(-1.0f, 0.0f);
         playerFacingRight = false;
     }
     if (key == 'd' || key == 'D')
     {
-        playerX += speed;
+        MovePlayer(1.0f, 0.0f);
         playerFacingRight = true;
     }
     if (key == 27)
