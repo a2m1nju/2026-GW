@@ -26,8 +26,8 @@ but WITHOUT ANY WARRANTY.
 
 Renderer* g_Renderer = NULL;
 
-const int WINDOW_W = 1200;
-const int WINDOW_H = 900;
+const int WINDOW_W = 1440;
+const int WINDOW_H = 1080;
 const float WORLD_W = 800.0f;
 const float WORLD_H = 600.0f;
 float playerX = 400.0f;
