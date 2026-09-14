@@ -31,7 +31,8 @@ const float WORLD_W = 800.0f;
 const float WORLD_H = 600.0f;
 float playerX = 400.0f;
 float playerY = 285.0f;
-bool playerFacingLeft = false;
+// The generated submarine sprite faces left in its original texture.
+bool playerFacingRight = false;
 float oxygen = 100.0f;
 int score = 0;
 bool fishFound[3] = { false, false, false };
@@ -304,7 +305,7 @@ void DrawFish(const Fish& f, bool found)
 
 void DrawSubmarine()
 {
-	DrawSprite(playerX, playerY, 145.0f, 150.0f, 0, playerFacingLeft);
+	DrawSprite(playerX, playerY, 145.0f, 150.0f, 0, playerFacingRight);
 }
 
 void DrawCoral(float x, float y, float r, float g, float b)
@@ -447,8 +448,8 @@ void KeyInput(unsigned char key, int x, int y)
 	const float speed = 15.0f;
 	if (key == 'w' || key == 'W') playerY -= speed;
 	if (key == 's' || key == 'S') playerY += speed;
-	if (key == 'a' || key == 'A') { playerX -= speed; playerFacingLeft = true; }
-	if (key == 'd' || key == 'D') { playerX += speed; playerFacingLeft = false; }
+	if (key == 'a' || key == 'A') { playerX -= speed; playerFacingRight = false; }
+	if (key == 'd' || key == 'D') { playerX += speed; playerFacingRight = true; }
 	if (key == ' ') {
 		for (int i = 0; i < 3; ++i) {
 			float fishX, fishY;
