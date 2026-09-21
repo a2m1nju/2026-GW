@@ -155,12 +155,22 @@
     <Text Include="ReadMe.txt" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Actor.h" />
+    <ClInclude Include="CallbackActor.h" />
+    <ClInclude Include="Game.h" />
+    <ClInclude Include="PerformanceProfiler.h" />
     <ClInclude Include="Renderer.h" />
+    <ClInclude Include="SceneGraph.h" />
     <ClInclude Include="stdafx.h" />
     <ClInclude Include="targetver.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="Actor.cpp" />
+    <ClCompile Include="CallbackActor.cpp" />
+    <ClCompile Include="Game.cpp" />
+    <ClCompile Include="PerformanceProfiler.cpp" />
     <ClCompile Include="Renderer.cpp" />
+    <ClCompile Include="SceneGraph.cpp" />
     <ClCompile Include="SimpleGame.cpp" />
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
