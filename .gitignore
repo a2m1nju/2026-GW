@@ -11,4 +11,6 @@
 *.lastbuildstate 
 *.suo 
 *.db 
+/SimpleGame/Debug/
+/SimpleGame/prototype_world.*
 

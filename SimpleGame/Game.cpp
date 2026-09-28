@@ -1,27 +1,16 @@
-/*
-Copyright 2022 Lee Taek Hee (Tech University of Korea)
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the What The Hell License. Do it plz.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY.
-*/
-
 #include "stdafx.h"
 #include "Game.h"
-#include <iostream>
 #include "Dependencies\glew.h"
 #include "Dependencies\freeglut.h"
-
-#include "Renderer.h"
-#include "CallbackActor.h"
 #include "PerformanceProfiler.h"
-#include "SceneGraph.h"
-#include <cmath>
+#include "Renderer.h"
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
 #include <sstream>
-#include <unordered_map>
+#include <string>
 #include <vector>
 #include <windows.h>
 #include <objidl.h>
@@ -29,942 +18,288 @@ but WITHOUT ANY WARRANTY.
 
 #pragma comment(lib, "gdiplus.lib")
 
-Renderer* g_Renderer = NULL;
-std::unique_ptr<SceneGraph> g_SceneGraph;
+namespace
+{
+const int WINDOW_W = 1440, WINDOW_H = 1080;
+const float WORLD_W = 800.0f, WORLD_H = 600.0f, PI = 3.14159265f;
 
-const int WINDOW_W = 1440;
-const int WINDOW_H = 1080;
-const float WORLD_W = 800.0f;
-const float WORLD_H = 600.0f;
-float playerX = 400.0f;
-float playerY = 285.0f;
-// The generated submarine sprite faces left in its original texture.
-bool playerFacingRight = false;
-float oxygen = 100.0f;
-int score = 0;
-bool fishFound[3] = {false, false, false};
-int lastTick = 0;
-float photoFlashRemaining = 0.0f;
-std::string lastDiscovery;
-bool screenshotSaved = false;
-float gameTimeSeconds = 0.0f;
-GLuint postProcessFBO = 0;
-GLuint hdrSceneTexture = 0;
-GLuint postProcessShader = 0;
-GLuint postProcessVBO = 0;
-bool postProcessReady = false;
-bool renderingSceneToHDR = false;
-GLuint spriteTexture = 0;
-GLuint backgroundTexture = 0;
-GLuint levelTexture = 0;
-GLuint spriteShader = 0;
-GLuint spriteVBO = 0;
-bool spriteRendererReady = false;
-bool backgroundRendererReady = false;
-bool levelTextureReady = false;
+enum class GameState { Title, Prologue, Playing, Paused, LogViewer, GameOver, FinalChoice, Ending };
+struct DiveLog { float x, y; const char* title; const char* author; const char* body; bool collected; };
+struct Mimic { float x, y, homeX, homeY, phase; };
+
+Renderer* renderer = NULL;
+GameState state = GameState::Title, stateBeforeOverlay = GameState::Playing;
+int endingIndex = 0, prologuePage = 0, selectedLog = 0, lastTick = 0;
+float gameTime = 0.0f, playerX = 82.0f, playerY = 285.0f;
+bool playerFacingRight = true, lightOn = true;
+float oxygen = 100.0f, power = 100.0f, hull = 100.0f;
+float sonarCooldown = 0.0f, sonarPulse = 0.0f, damageFlash = 0.0f, messageTimer = 0.0f;
+std::string message;
+GLuint spriteTexture = 0, backgroundTexture = 0, spriteShader = 0, spriteVBO = 0;
+bool spriteReady = false, backgroundReady = false;
 ULONG_PTR gdiplusToken = 0;
+bool previewSaved = false;
 
-struct CachedMesh
+DiveLog logs[] = {
+    {245.0f, 205.0f, "DELPHINE / LOG 01", "SEO HARIN",
+     "We did not discover the organism. We discovered that every drowned memory was already part of it.", false},
+    {430.0f, 420.0f, "MARE / LOG 02", "SYSTEM MARE",
+     "The voices know my checksum. One of them sounds like Harin. Another sounds like you.", false},
+    {610.0f, 250.0f, "FUTURE / LOG 03", "YUJIN",
+     "If you can read this, do not silence the signal. Make the sea remember us differently.", false}};
+const int LOG_COUNT = sizeof(logs) / sizeof(logs[0]);
+Mimic mimics[] = {{335.0f,315.0f,335.0f,315.0f,.3f},{535.0f,175.0f,535.0f,175.0f,2.2f},{660.0f,430.0f,660.0f,430.0f,4.4f}};
+const int MIMIC_COUNT = sizeof(mimics) / sizeof(mimics[0]);
+
+float DistanceSquared(float x1,float y1,float x2,float y2){float dx=x1-x2,dy=y1-y2;return dx*dx+dy*dy;}
+
+std::string ReadTextFile(const char* path)
 {
-    GLuint vbo = 0;
-    GLsizei vertexCount = 0;
-};
-
-std::unordered_map<std::string, CachedMesh> meshCache;
-
-enum class PickupType
-{
-    Soul,
-    Health,
-    Weapon,
-    Magnet
-};
-
-struct Enemy
-{
-    float x, y;
-    float health;
-    float speed;
-    float attackTimer;
-    int spriteIndex;
-};
-
-struct Projectile
-{
-    float x, y;
-    float vx, vy;
-    float life;
-    int damage;
-};
-
-struct Pickup
-{
-    float x, y;
-    PickupType type;
-};
-
-std::vector<Enemy> enemies;
-std::vector<Projectile> projectiles;
-std::vector<Pickup> pickups;
-float playerHealth = 100.0f;
-float playerMaxHealth = 100.0f;
-int playerLevel = 1;
-int playerExperience = 0;
-int experienceToNextLevel = 30;
-int projectileDamage = 2;
-float projectileCooldown = 0.85f;
-float projectileTimer = 0.0f;
-float spawnTimer = 0.0f;
-float magnetTimer = 0.0f;
-float dashCooldown = 0.0f;
-float dashFlashTimer = 0.0f;
-int enemiesSpawned = 0;
-int enemiesDefeated = 0;
-bool levelComplete = false;
-
-void BindSceneTarget()
-{
-    if (postProcessReady && renderingSceneToHDR)
-        glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
+    std::ifstream file(path);
+    if(!file.is_open()){std::cout<<"Failed to load shader: "<<path<<"\n";return {};}
+    return {std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
 }
 
-std::string ReadTextFile(const char* filePath)
+GLuint CompileShader(GLenum type,const std::string& source,const char* path)
 {
-    std::ifstream file(filePath);
-    if (!file.is_open())
-    {
-        std::cout << "Failed to load shader: " << filePath << "\n";
-        return {};
-    }
-
-    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-}
-
-GLuint CompileShader(GLenum type, const std::string& source, const char* filePath)
-{
-    GLuint shader = glCreateShader(type);
-    const char* shaderSource = source.c_str();
-    glShaderSource(shader, 1, &shaderSource, nullptr);
-    glCompileShader(shader);
-
-    GLint success = 0;
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &success);
-    if (!success)
-    {
-        char log[1024];
-        glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
-        std::cout << "Shader compile error (" << filePath << "): " << log << "\n";
-    }
+    GLuint shader=glCreateShader(type); const char* text=source.c_str(); glShaderSource(shader,1,&text,nullptr); glCompileShader(shader);
+    GLint success=0; glGetShaderiv(shader,GL_COMPILE_STATUS,&success);
+    if(!success){char log[1024]={};glGetShaderInfoLog(shader,sizeof(log),nullptr,log);std::cout<<"Shader error ("<<path<<"): "<<log<<"\n";}
     return shader;
 }
 
-GLuint LoadShaderProgram(const char* vertexPath, const char* fragmentPath)
+GLuint LoadShaderProgram(const char* vertexPath,const char* fragmentPath)
 {
-    const std::string vertexSource = ReadTextFile(vertexPath);
-    const std::string fragmentSource = ReadTextFile(fragmentPath);
-    if (vertexSource.empty() || fragmentSource.empty())
-        return 0;
-
-    GLuint vertexShader = CompileShader(GL_VERTEX_SHADER, vertexSource, vertexPath);
-    GLuint fragmentShader = CompileShader(GL_FRAGMENT_SHADER, fragmentSource, fragmentPath);
-    GLuint program = glCreateProgram();
-    glAttachShader(program, vertexShader);
-    glAttachShader(program, fragmentShader);
-    glLinkProgram(program);
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
-    return program;
+    std::string vs=ReadTextFile(vertexPath),fs=ReadTextFile(fragmentPath); if(vs.empty()||fs.empty())return 0;
+    GLuint vertex=CompileShader(GL_VERTEX_SHADER,vs,vertexPath),fragment=CompileShader(GL_FRAGMENT_SHADER,fs,fragmentPath);
+    GLuint program=glCreateProgram();glAttachShader(program,vertex);glAttachShader(program,fragment);glLinkProgram(program);glDeleteShader(vertex);glDeleteShader(fragment);return program;
 }
 
-const CachedMesh& CacheMesh(const std::string& name, const float* vertices, size_t byteSize, GLsizei vertexCount)
+bool LoadTexture(const wchar_t* path,GLuint& texture)
 {
-    const auto existing = meshCache.find(name);
-    if (existing != meshCache.end())
-        return existing->second;
-
-    CachedMesh mesh;
-    mesh.vertexCount = vertexCount;
-    glGenBuffers(1, &mesh.vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
-    glBufferData(GL_ARRAY_BUFFER, byteSize, vertices, GL_STATIC_DRAW);
-    return meshCache.emplace(name, mesh).first->second;
+    Gdiplus::Bitmap image(path);if(image.GetLastStatus()!=Gdiplus::Ok)return false;
+    UINT width=image.GetWidth(),height=image.GetHeight();std::vector<unsigned char> pixels(width*height*4);
+    for(UINT y=0;y<height;++y)for(UINT x=0;x<width;++x){Gdiplus::Color c;image.GetPixel(x,y,&c);size_t i=(static_cast<size_t>(y)*width+x)*4;pixels[i]=c.GetR();pixels[i+1]=c.GetG();pixels[i+2]=c.GetB();pixels[i+3]=c.GetA();}
+    glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);return true;
 }
 
-void InitializeSpriteRenderer()
+void InitializeSprites()
 {
-    Gdiplus::GdiplusStartupInput startupInput;
-    if (Gdiplus::GdiplusStartup(&gdiplusToken, &startupInput, nullptr) != Gdiplus::Ok)
-        return;
-    Gdiplus::Bitmap image(L"Assets/OceanSprites.png");
-    if (image.GetLastStatus() != Gdiplus::Ok)
-        return;
-    UINT width = image.GetWidth();
-    UINT height = image.GetHeight();
-    std::vector<unsigned char> pixels(width * height * 4);
-    for (UINT y = 0; y < height; ++y)
-    {
-        for (UINT x = 0; x < width; ++x)
-        {
-            Gdiplus::Color color;
-            image.GetPixel(x, y, &color);
-            size_t pixel = (static_cast<size_t>(y) * width + x) * 4;
-            pixels[pixel] = color.GetR();
-            pixels[pixel + 1] = color.GetG();
-            pixels[pixel + 2] = color.GetB();
-            pixels[pixel + 3] = color.GetA();
-        }
-    }
-    glGenTextures(1, &spriteTexture);
-    glBindTexture(GL_TEXTURE_2D, spriteTexture);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-    Gdiplus::Bitmap background(L"Assets/OceanBackground.png");
-    if (background.GetLastStatus() == Gdiplus::Ok)
-    {
-        UINT backgroundWidth = background.GetWidth();
-        UINT backgroundHeight = background.GetHeight();
-        std::vector<unsigned char> backgroundPixels(backgroundWidth * backgroundHeight * 4);
-        for (UINT y = 0; y < backgroundHeight; ++y)
-        {
-            for (UINT x = 0; x < backgroundWidth; ++x)
-            {
-                Gdiplus::Color color;
-                background.GetPixel(x, y, &color);
-                size_t pixel = (static_cast<size_t>(y) * backgroundWidth + x) * 4;
-                backgroundPixels[pixel] = color.GetR();
-                backgroundPixels[pixel + 1] = color.GetG();
-                backgroundPixels[pixel + 2] = color.GetB();
-                backgroundPixels[pixel + 3] = color.GetA();
-            }
-        }
-        glGenTextures(1, &backgroundTexture);
-        glBindTexture(GL_TEXTURE_2D, backgroundTexture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, backgroundWidth, backgroundHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                     backgroundPixels.data());
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        backgroundRendererReady = true;
-    }
-
-    Gdiplus::Bitmap levelSprites(L"Assets/Level1Sprites.png");
-    if (levelSprites.GetLastStatus() == Gdiplus::Ok)
-    {
-        UINT levelWidth = levelSprites.GetWidth();
-        UINT levelHeight = levelSprites.GetHeight();
-        std::vector<unsigned char> levelPixels(levelWidth * levelHeight * 4);
-        for (UINT y = 0; y < levelHeight; ++y)
-        {
-            for (UINT x = 0; x < levelWidth; ++x)
-            {
-                Gdiplus::Color color;
-                levelSprites.GetPixel(x, y, &color);
-                size_t pixel = (static_cast<size_t>(y) * levelWidth + x) * 4;
-                levelPixels[pixel] = color.GetR();
-                levelPixels[pixel + 1] = color.GetG();
-                levelPixels[pixel + 2] = color.GetB();
-                levelPixels[pixel + 3] = color.GetA();
-            }
-        }
-        glGenTextures(1, &levelTexture);
-        glBindTexture(GL_TEXTURE_2D, levelTexture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, levelWidth, levelHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                     levelPixels.data());
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        levelTextureReady = true;
-    }
-
-    spriteShader = LoadShaderProgram("./Shaders/Sprite.vs", "./Shaders/Sprite.fs");
-    float quad[] = {-0.5f, -0.5f, 0.f, 0.f, 0.5f, -0.5f, 1.f, 0.f, 0.5f,  0.5f, 1.f, 1.f,
-                    -0.5f, -0.5f, 0.f, 0.f, 0.5f, 0.5f,  1.f, 1.f, -0.5f, 0.5f, 0.f, 1.f};
-    spriteVBO = CacheMesh("SpriteQuad", quad, sizeof(quad), 6).vbo;
-    spriteRendererReady = spriteShader != 0;
+    Gdiplus::GdiplusStartupInput input;if(Gdiplus::GdiplusStartup(&gdiplusToken,&input,nullptr)!=Gdiplus::Ok)return;
+    bool loaded=LoadTexture(L"Assets/OceanSprites.png",spriteTexture);backgroundReady=LoadTexture(L"Assets/OceanBackground.png",backgroundTexture);
+    spriteShader=LoadShaderProgram("./Shaders/Sprite.vs","./Shaders/Sprite.fs");
+    const float quad[]={-.5f,-.5f,0,0,.5f,-.5f,1,0,.5f,.5f,1,1,-.5f,-.5f,0,0,.5f,.5f,1,1,-.5f,.5f,0,1};
+    glGenBuffers(1,&spriteVBO);glBindBuffer(GL_ARRAY_BUFFER,spriteVBO);glBufferData(GL_ARRAY_BUFFER,sizeof(quad),quad,GL_STATIC_DRAW);spriteReady=loaded&&spriteShader!=0;
 }
 
-void DrawSprite(float x, float y, float width, float height, int spriteIndex, bool flipX = false)
+void Rect(float x,float y,float size,float r,float g,float b,float a=1.0f)
+{PerformanceProfiler::Get().RecordDrawCall();renderer->DrawSolidRect(x-WORLD_W*.5f,WORLD_H*.5f-y,0,size,r,g,b,a);}
+
+void WideRect(float x,float y,float width,float height,float r,float g,float b,float a=1.0f)
+{int pieces=std::max(1,static_cast<int>(ceilf(width/height)));float w=width/pieces;for(int i=0;i<pieces;++i)Rect(x-width*.5f+w*(i+.5f),y,height,r,g,b,a);}
+
+void DrawText(float x,float y,const std::string& text,void* font=GLUT_BITMAP_HELVETICA_18,float r=1,float g=1,float b=1)
+{glUseProgram(0);glColor3f(r,g,b);glWindowPos2f(x*WINDOW_W/WORLD_W,WINDOW_H-y*WINDOW_H/WORLD_H);for(char c:text)glutBitmapCharacter(font,c);}
+
+void DrawCenteredText(float y,const std::string& text,void* font=GLUT_BITMAP_HELVETICA_18)
+{int px=glutBitmapLength(font,reinterpret_cast<const unsigned char*>(text.c_str()));DrawText((WORLD_W-px*WORLD_W/WINDOW_W)*.5f,y,text,font);}
+
+void DrawWrappedText(float x,float y,const std::string& text,int limit)
+{std::istringstream words(text);std::string word,line;while(words>>word){if(!line.empty()&&static_cast<int>(line.size()+word.size()+1)>limit){DrawText(x,y,line);y+=25;line.clear();}if(!line.empty())line+=' ';line+=word;}if(!line.empty())DrawText(x,y,line);}
+
+void DrawSprite(float x,float y,float width,float height,int index,bool flipX=false)
 {
-    if (!spriteRendererReady)
-        return;
-    BindSceneTarget();
-    glUseProgram(spriteShader);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, spriteTexture);
-    glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
-    glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), (x - WORLD_W * .5f) * 2.0f / WORLD_W,
-                (WORLD_H * .5f - y) * 2.0f / WORLD_H);
-    glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), width * 2.0f / WORLD_W, height * 2.0f / WORLD_H);
-    const float spriteStart[] = {0.015f, 0.290f, 0.530f, 0.760f};
-    const float spriteEnd[] = {0.265f, 0.505f, 0.720f, 0.985f};
-    float u0 = spriteStart[spriteIndex];
-    // GDI+ gives pixels top-to-bottom; invert V while sampling for OpenGL.
-    glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, spriteEnd[spriteIndex], 0.0f);
-    glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), flipX ? 1.0f : 0.0f);
-    GLint position = glGetAttribLocation(spriteShader, "a_Position");
-    GLint uv = glGetAttribLocation(spriteShader, "a_UV");
-    glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
-    glEnableVertexAttribArray(position);
-    glEnableVertexAttribArray(uv);
-    glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
-    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
-    PerformanceProfiler::Get().RecordDrawCall();
-    glDrawArrays(GL_TRIANGLES, 0, 6);
-    glDisableVertexAttribArray(position);
-    glDisableVertexAttribArray(uv);
-}
-
-void DrawLevelSprite(float x, float y, float width, float height, int spriteIndex, bool flipX = false)
-{
-    if (!spriteRendererReady || !levelTextureReady)
-        return;
-
-    BindSceneTarget();
-    glUseProgram(spriteShader);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, levelTexture);
-    glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
-    glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), (x - WORLD_W * .5f) * 2.0f / WORLD_W,
-                (WORLD_H * .5f - y) * 2.0f / WORLD_H);
-    glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), width * 2.0f / WORLD_W, height * 2.0f / WORLD_H);
-
-    // Each generated sprite has a different width; crop from its real sheet bounds,
-    // rather than splitting the sheet into six equal pieces.
-    const float spriteStart[] = {0.002f, 0.215f, 0.400f, 0.535f, 0.690f, 0.810f};
-    const float spriteEnd[] = {0.205f, 0.380f, 0.520f, 0.675f, 0.790f, 0.995f};
-    float u0 = spriteStart[spriteIndex];
-    float u1 = spriteEnd[spriteIndex];
-    glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), u0, 1.0f, u1, 0.0f);
-    glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), flipX ? 1.0f : 0.0f);
-
-    GLint position = glGetAttribLocation(spriteShader, "a_Position");
-    GLint uv = glGetAttribLocation(spriteShader, "a_UV");
-    glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
-    glEnableVertexAttribArray(position);
-    glEnableVertexAttribArray(uv);
-    glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
-    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
-    PerformanceProfiler::Get().RecordDrawCall();
-    glDrawArrays(GL_TRIANGLES, 0, 6);
-    glDisableVertexAttribArray(position);
-    glDisableVertexAttribArray(uv);
+    if(!spriteReady)return;glUseProgram(spriteShader);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,spriteTexture);
+    glUniform1i(glGetUniformLocation(spriteShader,"u_Sprite"),0);glUniform2f(glGetUniformLocation(spriteShader,"u_Position"),(x-WORLD_W*.5f)*2/WORLD_W,(WORLD_H*.5f-y)*2/WORLD_H);
+    glUniform2f(glGetUniformLocation(spriteShader,"u_Size"),width*2/WORLD_W,height*2/WORLD_H);const float start[]={.015f,.290f,.530f,.760f},end[]={.265f,.505f,.720f,.985f};
+    glUniform4f(glGetUniformLocation(spriteShader,"u_UVRect"),start[index],1,end[index],0);glUniform1f(glGetUniformLocation(spriteShader,"u_FlipX"),flipX?1:0);
+    GLint pos=glGetAttribLocation(spriteShader,"a_Position"),uv=glGetAttribLocation(spriteShader,"a_UV");glBindBuffer(GL_ARRAY_BUFFER,spriteVBO);glEnableVertexAttribArray(pos);glEnableVertexAttribArray(uv);
+    glVertexAttribPointer(pos,2,GL_FLOAT,GL_FALSE,sizeof(float)*4,0);glVertexAttribPointer(uv,2,GL_FLOAT,GL_FALSE,sizeof(float)*4,reinterpret_cast<void*>(sizeof(float)*2));
+    PerformanceProfiler::Get().RecordDrawCall();glDrawArrays(GL_TRIANGLES,0,6);glDisableVertexAttribArray(pos);glDisableVertexAttribArray(uv);
 }
 
 void DrawBackground()
 {
-    if (!spriteRendererReady || !backgroundRendererReady)
-        return;
-    BindSceneTarget();
-    glUseProgram(spriteShader);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, backgroundTexture);
-    glUniform1i(glGetUniformLocation(spriteShader, "u_Sprite"), 0);
-    glUniform2f(glGetUniformLocation(spriteShader, "u_Position"), 0.0f, 0.0f);
-    glUniform2f(glGetUniformLocation(spriteShader, "u_Size"), 2.0f, 2.0f);
-    glUniform4f(glGetUniformLocation(spriteShader, "u_UVRect"), 0.0f, 1.0f, 1.0f, 0.0f);
-    glUniform1f(glGetUniformLocation(spriteShader, "u_FlipX"), 0.0f);
-    GLint position = glGetAttribLocation(spriteShader, "a_Position");
-    GLint uv = glGetAttribLocation(spriteShader, "a_UV");
-    glBindBuffer(GL_ARRAY_BUFFER, spriteVBO);
-    glEnableVertexAttribArray(position);
-    glEnableVertexAttribArray(uv);
-    glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
-    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
-    PerformanceProfiler::Get().RecordDrawCall();
-    glDrawArrays(GL_TRIANGLES, 0, 6);
-    glDisableVertexAttribArray(position);
-    glDisableVertexAttribArray(uv);
+    if(!spriteReady||!backgroundReady)return;glUseProgram(spriteShader);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,backgroundTexture);
+    glUniform1i(glGetUniformLocation(spriteShader,"u_Sprite"),0);glUniform2f(glGetUniformLocation(spriteShader,"u_Position"),0,0);glUniform2f(glGetUniformLocation(spriteShader,"u_Size"),2,2);
+    glUniform4f(glGetUniformLocation(spriteShader,"u_UVRect"),0,1,1,0);glUniform1f(glGetUniformLocation(spriteShader,"u_FlipX"),0);
+    GLint pos=glGetAttribLocation(spriteShader,"a_Position"),uv=glGetAttribLocation(spriteShader,"a_UV");glBindBuffer(GL_ARRAY_BUFFER,spriteVBO);glEnableVertexAttribArray(pos);glEnableVertexAttribArray(uv);
+    glVertexAttribPointer(pos,2,GL_FLOAT,GL_FALSE,sizeof(float)*4,0);glVertexAttribPointer(uv,2,GL_FLOAT,GL_FALSE,sizeof(float)*4,reinterpret_cast<void*>(sizeof(float)*2));
+    PerformanceProfiler::Get().RecordDrawCall();glDrawArrays(GL_TRIANGLES,0,6);glDisableVertexAttribArray(pos);glDisableVertexAttribArray(uv);
 }
 
-GLuint CompilePostProcessShader()
+int CollectedLogCount(){int n=0;for(const DiveLog& log:logs)if(log.collected)++n;return n;}
+void ShowMessage(const std::string& text,float seconds=3){message=text;messageTimer=seconds;}
+
+void ResetDive()
 {
-    return LoadShaderProgram("./Shaders/PostProcess.vs", "./Shaders/PostProcess.fs");
+    playerX=82;playerY=285;playerFacingRight=true;lightOn=true;oxygen=power=hull=100;sonarCooldown=sonarPulse=damageFlash=messageTimer=0;endingIndex=0;
+    for(DiveLog& log:logs)log.collected=false;for(int i=0;i<MIMIC_COUNT;++i){mimics[i].x=mimics[i].homeX;mimics[i].y=mimics[i].homeY;}
+}
+void BeginDive(){ResetDive();state=GameState::Playing;ShowMessage("MARE: Signal acquired. Source depth: 11,000 meters.",4);}
+
+void DrawMeter(float x,float y,const char* label,float value,float r,float g,float b)
+{DrawText(x,y,label,GLUT_BITMAP_HELVETICA_12);WideRect(x+97,y-4,120,10,.04f,.08f,.13f,.92f);if(value>0){float w=116*std::min(100.0f,value)/100;WideRect(x+39+w*.5f,y-4,w,6,r,g,b,.95f);}}
+
+void DrawSonarRing()
+{if(sonarPulse<=0)return;float progress=1-sonarPulse/1.25f,radius=24+progress*235;for(int i=0;i<36;++i){float a=i*PI*2/36;Rect(playerX+cosf(a)*radius,playerY+sinf(a)*radius,4,.38f,.94f,1,.75f*(1-progress));}}
+
+void DrawWorldDecor()
+{
+    for(int i=0;i<28;++i){float x=fmodf(i*83.0f+gameTime*(5+i%4),780)+10,y=120+(i*47)%440;Rect(x,y,3+i%3,.35f,.73f,.84f,.35f);}
+    WideRect(400,555,800,30,.015f,.035f,.07f);for(int i=0;i<10;++i){float x=95+i*72,h=22+(i%4)*12;WideRect(x,540-h*.5f,18,h,.03f,.14f,.19f,.9f);}
+    WideRect(238,245,125,28,.10f,.18f,.22f);WideRect(210,222,40,20,.13f,.25f,.28f);DrawText(190,275,"DELPHINE",GLUT_BITMAP_HELVETICA_12,.45f,.72f,.75f);
+    for(int i=0;i<5;++i){float h=60+i*15;WideRect(530+i*36,520-h*.5f,24,h,.025f,.07f,.12f,.95f);Rect(530+i*36,505-h,5,.35f,.78f,.95f,.55f);}
+    float glow=.65f+sinf(gameTime*2)*.18f;Rect(742,300,58,.50f,.20f,glow,.95f);Rect(720,258,25,.32f,.70f,1,.85f);Rect(762,248,22,.72f,.42f,1,.85f);Rect(715,340,20,.45f,.90f,.85f,.85f);Rect(765,350,27,.82f,.46f,.92f,.85f);
 }
 
-void InitializePostProcess()
-{
-    glGenFramebuffers(1, &postProcessFBO);
-    glBindFramebuffer(GL_FRAMEBUFFER, postProcessFBO);
-    glGenTextures(1, &hdrSceneTexture);
-    glBindTexture(GL_TEXTURE_2D, hdrSceneTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, WINDOW_W, WINDOW_H, 0, GL_RGBA, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrSceneTexture, 0);
-    postProcessReady = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+void DrawLogs()
+{for(int i=0;i<LOG_COUNT;++i){const DiveLog& log=logs[i];if(log.collected)continue;bool shown=sonarPulse>0||DistanceSquared(playerX,playerY,log.x,log.y)<95*95;if(!shown)continue;float p=10+sinf(gameTime*4+i)*3;Rect(log.x,log.y,p,.58f,.92f,1,.95f);DrawText(log.x-32,log.y-20,"SIGNAL",GLUT_BITMAP_HELVETICA_12,.55f,.9f,1);}}
 
-    postProcessShader = CompilePostProcessShader();
-    float screenQuad[] = {-1.f, -1.f, 0.f, 0.f, 1.f, -1.f, 1.f, 0.f, 1.f,  1.f, 1.f, 1.f,
-                          -1.f, -1.f, 0.f, 0.f, 1.f, 1.f,  1.f, 1.f, -1.f, 1.f, 0.f, 1.f};
-    postProcessVBO = CacheMesh("PostProcessQuad", screenQuad, sizeof(screenQuad), 6).vbo;
+void DrawMimics(){for(int i=0;i<MIMIC_COUNT;++i){DrawSprite(mimics[i].x,mimics[i].y,72,78,3,mimics[i].x>playerX);if(!spriteReady)Rect(mimics[i].x,mimics[i].y,30,.25f,.1f,.38f,.9f);}}
+
+void DrawHud()
+{
+    WideRect(140,56,255,78,.015f,.035f,.07f,.78f);DrawMeter(24,38,"OXYGEN",oxygen,.25f,.82f,1);DrawMeter(24,58,"POWER",power,.72f,.62f,1);DrawMeter(24,78,"HULL",hull,1,.35f,.38f);
+    std::ostringstream d;d<<"DEPTH "<<900+static_cast<int>((playerX-45)/710*10100)<<" m";DrawText(620,32,d.str());std::ostringstream p;p<<"CORE LOGS "<<CollectedLogCount()<<"/"<<LOG_COUNT;DrawText(620,56,p.str(),GLUT_BITMAP_HELVETICA_12);
+    DrawText(620,77,sonarCooldown<=0?"SONAR READY [Q]":"SONAR RECHARGING",GLUT_BITMAP_HELVETICA_12);DrawText(24,580,"MOVE WASD/ARROWS  BOOST SHIFT+MOVE  LIGHT F  SONAR Q  INTERACT SPACE  LOGS TAB",GLUT_BITMAP_HELVETICA_12,.65f,.82f,.88f);
+    if(messageTimer>0){WideRect(400,515,650,42,.015f,.03f,.07f,.84f);DrawCenteredText(520,message);}
 }
 
-void DrawPostProcess()
+void DrawPlaying()
 {
-    if (!postProcessReady)
-        return;
-    glUseProgram(postProcessShader);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, hdrSceneTexture);
-    glUniform1i(glGetUniformLocation(postProcessShader, "u_HDRScene"), 0);
-    glUniform1f(glGetUniformLocation(postProcessShader, "u_Exposure"), 1.35f);
-    GLint position = glGetAttribLocation(postProcessShader, "a_Position");
-    GLint uv = glGetAttribLocation(postProcessShader, "a_UV");
-    glBindBuffer(GL_ARRAY_BUFFER, postProcessVBO);
-    glEnableVertexAttribArray(position);
-    glEnableVertexAttribArray(uv);
-    glVertexAttribPointer(position, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, 0);
-    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, reinterpret_cast<void*>(sizeof(float) * 2));
-    PerformanceProfiler::Get().RecordDrawCall();
-    glDrawArrays(GL_TRIANGLES, 0, 6);
-    glDisableVertexAttribArray(position);
-    glDisableVertexAttribArray(uv);
+    DrawBackground();WideRect(400,300,800,600,0,.025f,.08f,.62f);DrawWorldDecor();DrawLogs();DrawMimics();
+    if(lightOn){float dir=playerFacingRight?1:-1;for(int i=1;i<=5;++i)Rect(playerX+dir*(38+i*19),playerY,30+i*10,.62f,.88f,1,.08f);}
+    DrawSprite(playerX,playerY,118,120,0,playerFacingRight);if(!spriteReady)Rect(playerX,playerY,38,.92f,.72f,.18f);DrawSonarRing();DrawHud();if(damageFlash>0)WideRect(400,300,800,600,.55f,.02f,.04f,.15f);
 }
 
-struct Fish
-{
-    float x, y;
-    float r, g, b;
-    const char* name;
-};
-Fish fish[3] = {{180.0f, 210.0f, 1.00f, 0.57f, 0.32f, "Clownfish"},
-                {610.0f, 175.0f, 0.98f, 0.82f, 0.24f, "Sunny Tang"},
-                {535.0f, 410.0f, 0.72f, 0.47f, 0.95f, "Moon Jelly"}};
+void DrawTitle()
+{DrawBackground();WideRect(400,300,800,600,0,.018f,.055f,.80f);DrawCenteredText(180,"DEPTH 11,000",GLUT_BITMAP_TIMES_ROMAN_24);DrawCenteredText(218,"A DEEP-SEA MEMORY PROTOTYPE");DrawCenteredText(315,"Every 47 seconds, the trench calls your name.");DrawCenteredText(405,"PRESS ENTER TO DIVE");DrawCenteredText(440,"ESC TO QUIT",GLUT_BITMAP_HELVETICA_12);}
 
-void GetFishPosition(int index, float* x, float* y)
+void DrawPrologue()
 {
-    float phase = static_cast<float>(index) * 1.9f;
-    *x = fish[index].x + sinf(gameTimeSeconds * (0.85f + index * 0.12f) + phase) * 58.0f;
-    *y = fish[index].y + sinf(gameTimeSeconds * 1.8f + phase) * 12.0f;
+    WideRect(400,300,800,600,.005f,.015f,.035f);DrawCenteredText(120,prologuePage==0?"THE SIGNAL":"THE MISSION",GLUT_BITMAP_TIMES_ROMAN_24);
+    if(prologuePage==0){DrawWrappedText(130,215,"A signal rises from the Nereid Trench every 47 seconds. After the noise is removed, one voice remains.",72);DrawCenteredText(330,"Yujin, I am still below.",GLUT_BITMAP_TIMES_ROMAN_24);DrawCenteredText(375,"It belongs to Seo Harin, your mother, missing for fifteen years.");}
+    else{DrawWrappedText(130,215,"Pilot the ORPHEUS to the trench floor. Recover the Delphine logs and locate the signal source. MARE will guide you.",72);DrawWrappedText(130,310,"A sealed device sleeps inside your vessel. Command calls it insurance. The sea may call it something else.",72);}
+    DrawCenteredText(505,"PRESS ENTER");
 }
 
-void Rect(float x, float y, float size, float r, float g, float b, float a = 1.0f)
+void DrawOverlayPanel(const char* title){DrawPlaying();WideRect(400,300,650,430,.008f,.02f,.05f,.96f);DrawCenteredText(130,title,GLUT_BITMAP_TIMES_ROMAN_24);}
+void DrawPause(){DrawOverlayPanel("DIVE PAUSED");DrawCenteredText(270,"ESC - RESUME");DrawCenteredText(310,"R - RESTART DIVE");DrawCenteredText(350,"T - RETURN TO TITLE");}
+
+void DrawLogViewer()
 {
-    BindSceneTarget();
-    // Gameplay coordinates use a top-left origin; the renderer receives
-    // pixel offsets from the centre of the OpenGL viewport.
-    PerformanceProfiler::Get().RecordDrawCall();
-    g_Renderer->DrawSolidRect(x - WORLD_W * 0.5f, WORLD_H * 0.5f - y, 0, size, r, g, b, a);
+    DrawOverlayPanel("RECOVERED MEMORY LOGS");if(CollectedLogCount()==0)DrawCenteredText(280,"No logs recovered.");
+    else{while(!logs[selectedLog].collected)selectedLog=(selectedLog+1)%LOG_COUNT;DrawCenteredText(190,logs[selectedLog].title);DrawCenteredText(225,logs[selectedLog].author,GLUT_BITMAP_HELVETICA_12);DrawWrappedText(145,285,logs[selectedLog].body,66);DrawCenteredText(440,"LEFT / RIGHT - CHANGE LOG",GLUT_BITMAP_HELVETICA_12);}DrawCenteredText(475,"TAB OR ESC - CLOSE",GLUT_BITMAP_HELVETICA_12);
 }
 
-void DrawText(float x, float y, const std::string& text, void* font = GLUT_BITMAP_HELVETICA_18)
+void DrawGameOver(){WideRect(400,300,800,600,.02f,.005f,.015f);DrawCenteredText(220,"ORPHEUS LOST",GLUT_BITMAP_TIMES_ROMAN_24);DrawCenteredText(285,oxygen<=0?"Oxygen depleted.":"Hull integrity failed.");DrawCenteredText(375,"R - RETRY DIVE");DrawCenteredText(410,"T - RETURN TO TITLE",GLUT_BITMAP_HELVETICA_12);}
+
+void DrawFinalChoice()
 {
-    BindSceneTarget();
-    glUseProgram(0);
-    glColor3f(1.0f, 1.0f, 1.0f);
-    glWindowPos2f(x * WINDOW_W / WORLD_W, WINDOW_H - y * WINDOW_H / WORLD_H);
-    for (char c : text)
-        glutBitmapCharacter(font, c);
+    WideRect(400,300,800,600,.015f,.005f,.035f);DrawCenteredText(92,"THE HEART OF THE TRENCH",GLUT_BITMAP_TIMES_ROMAN_24);DrawWrappedText(120,150,"HARIN: The sea learned our fear and anger. The device in ORPHEUS can erase it, but every memory held here will vanish too.",76);
+    DrawText(145,300,"1  SILENCE THE SEA");DrawText(145,345,"2  LET THE SEA JUDGE");if(CollectedLogCount()==LOG_COUNT)DrawText(145,390,"3  BECOME THE MEMORY",GLUT_BITMAP_HELVETICA_18,.55f,1,.88f);else DrawText(145,390,"3  LOCKED - ALL CORE LOGS REQUIRED",GLUT_BITMAP_HELVETICA_18,.45f,.45f,.48f);DrawCenteredText(500,"Choose with 1, 2, or 3.",GLUT_BITMAP_HELVETICA_12);
 }
 
-void DrawFish(const Fish& f, bool found)
+void DrawEnding()
 {
-    if (found)
-        return;
-    int spriteIndex = f.name[0] == 'C' ? 1 : (f.name[0] == 'S' ? 2 : 3);
-    DrawSprite(f.x, f.y, 118.0f, 122.0f, spriteIndex);
-    DrawText(f.x - 42, f.y - 39, "PHOTO TARGET", GLUT_BITMAP_HELVETICA_12);
-}
-
-void DrawSubmarine()
-{
-    DrawSprite(playerX, playerY, 145.0f, 150.0f, 0, playerFacingRight);
-}
-
-float DistanceSquared(float x1, float y1, float x2, float y2)
-{
-    float dx = x1 - x2;
-    float dy = y1 - y2;
-    return dx * dx + dy * dy;
-}
-
-void SpawnEnemy()
-{
-    if (enemiesSpawned >= 12)
-        return;
-
-    const bool spawnOnLeft = enemiesSpawned % 2 == 0;
-    Enemy enemy;
-    enemy.x = spawnOnLeft ? 55.0f : 745.0f;
-    enemy.y = 180.0f + static_cast<float>((enemiesSpawned * 73) % 320);
-    enemy.health = 4.0f + enemiesSpawned * 0.45f;
-    enemy.speed = 22.0f + enemiesSpawned * 1.2f;
-    enemy.attackTimer = 0.0f;
-    enemy.spriteIndex = enemiesSpawned % 3 == 0 ? 1 : 0;
-    enemies.push_back(enemy);
-    enemiesSpawned++;
-}
-
-void AddExperience(int amount)
-{
-    playerExperience += amount;
-    while (playerExperience >= experienceToNextLevel)
-    {
-        playerExperience -= experienceToNextLevel;
-        playerLevel++;
-        experienceToNextLevel += 20;
-        projectileDamage++;
-        projectileCooldown = std::max(0.24f, projectileCooldown - 0.08f);
-        playerMaxHealth += 15.0f;
-        playerHealth = std::min(playerMaxHealth, playerHealth + 20.0f);
-    }
-}
-
-void AddPickup(float x, float y, PickupType type)
-{
-    pickups.push_back({x, y, type});
-}
-
-void DefeatEnemy(size_t index)
-{
-    const Enemy defeated = enemies[index];
-    AddPickup(defeated.x, defeated.y, PickupType::Soul);
-    if (enemiesDefeated % 4 == 1)
-        AddPickup(defeated.x + 16.0f, defeated.y, PickupType::Weapon);
-    else if (enemiesDefeated % 4 == 2)
-        AddPickup(defeated.x, defeated.y + 16.0f, PickupType::Health);
-    else if (enemiesDefeated % 4 == 3)
-        AddPickup(defeated.x - 16.0f, defeated.y, PickupType::Magnet);
-    enemies.erase(enemies.begin() + index);
-    enemiesDefeated++;
-    if (enemiesDefeated >= 12)
-        levelComplete = true;
-}
-
-void ApplyPickup(PickupType type)
-{
-    if (type == PickupType::Soul)
-        AddExperience(12);
-    else if (type == PickupType::Health)
-        playerHealth = std::min(playerMaxHealth, playerHealth + 30.0f);
-    else if (type == PickupType::Weapon)
-        projectileDamage += 2;
-    else if (type == PickupType::Magnet)
-        magnetTimer = 8.0f;
-}
-
-void UpdateLevel(float elapsedSeconds)
-{
-    dashCooldown = std::max(0.0f, dashCooldown - elapsedSeconds);
-    dashFlashTimer = std::max(0.0f, dashFlashTimer - elapsedSeconds);
-    if (!levelComplete)
-    {
-        spawnTimer -= elapsedSeconds;
-        if (spawnTimer <= 0.0f && enemies.size() < 4)
-        {
-            SpawnEnemy();
-            spawnTimer = 1.8f;
-        }
-    }
-
-    projectileTimer -= elapsedSeconds;
-    if (projectileTimer <= 0.0f && !enemies.empty() && !levelComplete)
-    {
-        int nearestIndex = -1;
-        float nearestDistance = 300.0f * 300.0f;
-        for (size_t i = 0; i < enemies.size(); ++i)
-        {
-            float distance = DistanceSquared(playerX, playerY, enemies[i].x, enemies[i].y);
-            if (distance < nearestDistance)
-            {
-                nearestDistance = distance;
-                nearestIndex = static_cast<int>(i);
-            }
-        }
-        if (nearestIndex >= 0)
-        {
-            float dx = enemies[nearestIndex].x - playerX;
-            float dy = enemies[nearestIndex].y - playerY;
-            float length = std::max(1.0f, sqrtf(dx * dx + dy * dy));
-            projectiles.push_back(
-                {playerX, playerY, dx / length * 330.0f, dy / length * 330.0f, 1.35f, projectileDamage});
-            projectileTimer = projectileCooldown;
-        }
-    }
-
-    for (Enemy& enemy : enemies)
-    {
-        float dx = playerX - enemy.x;
-        float dy = playerY - enemy.y;
-        float length = std::max(1.0f, sqrtf(dx * dx + dy * dy));
-        if (length > 48.0f)
-        {
-            enemy.x += dx / length * enemy.speed * elapsedSeconds;
-            enemy.y += dy / length * enemy.speed * elapsedSeconds;
-        }
-        else
-        {
-            enemy.attackTimer -= elapsedSeconds;
-            if (enemy.attackTimer <= 0.0f)
-            {
-                playerHealth -= 8.0f;
-                enemy.attackTimer = 1.15f;
-            }
-        }
-    }
-
-    for (Projectile& projectile : projectiles)
-    {
-        projectile.x += projectile.vx * elapsedSeconds;
-        projectile.y += projectile.vy * elapsedSeconds;
-        projectile.life -= elapsedSeconds;
-        for (size_t i = 0; i < enemies.size(); ++i)
-        {
-            if (DistanceSquared(projectile.x, projectile.y, enemies[i].x, enemies[i].y) < 34.0f * 34.0f)
-            {
-                enemies[i].health -= projectile.damage;
-                projectile.life = 0.0f;
-                if (enemies[i].health <= 0.0f)
-                    DefeatEnemy(i);
-                break;
-            }
-        }
-    }
-    projectiles.erase(std::remove_if(projectiles.begin(), projectiles.end(),
-                                     [](const Projectile& projectile) { return projectile.life <= 0.0f; }),
-                      projectiles.end());
-
-    magnetTimer = std::max(0.0f, magnetTimer - elapsedSeconds);
-    for (size_t i = 0; i < pickups.size();)
-    {
-        Pickup& pickup = pickups[i];
-        float dx = playerX - pickup.x;
-        float dy = playerY - pickup.y;
-        float length = std::max(1.0f, sqrtf(dx * dx + dy * dy));
-        float pickupRange = magnetTimer > 0.0f ? 220.0f : 38.0f;
-        if (length < pickupRange)
-        {
-            pickup.x += dx / length * (magnetTimer > 0.0f ? 260.0f : 0.0f) * elapsedSeconds;
-            pickup.y += dy / length * (magnetTimer > 0.0f ? 260.0f : 0.0f) * elapsedSeconds;
-        }
-        if (length < 24.0f)
-        {
-            ApplyPickup(pickup.type);
-            pickups.erase(pickups.begin() + i);
-        }
-        else
-            ++i;
-    }
-
-    if (playerHealth <= 0.0f)
-    {
-        playerHealth = playerMaxHealth;
-        playerX = 400.0f;
-        playerY = 285.0f;
-        enemies.clear();
-        projectiles.clear();
-    }
-}
-
-void DrawLevelEntities()
-{
-    for (const Pickup& pickup : pickups)
-    {
-        int spriteIndex = pickup.type == PickupType::Soul     ? 2
-                          : pickup.type == PickupType::Health ? 3
-                          : pickup.type == PickupType::Weapon ? 4
-                                                              : 5;
-        DrawLevelSprite(pickup.x, pickup.y, 48.0f, 56.0f, spriteIndex);
-    }
-    for (const Enemy& enemy : enemies)
-    {
-        bool faceLeft = enemy.x > playerX;
-        DrawLevelSprite(enemy.x, enemy.y, 88.0f, 96.0f, enemy.spriteIndex, faceLeft);
-        int healthSegments = std::max(1, static_cast<int>(ceilf(enemy.health / 2.0f)));
-        for (int i = 0; i < 4; ++i)
-        {
-            float segmentX = enemy.x - 14.0f + i * 9.0f;
-            Rect(segmentX, enemy.y - 55.0f, 6.0f, i < healthSegments ? .94f : .16f, i < healthSegments ? .28f : .12f,
-                 i < healthSegments ? .35f : .20f);
-        }
-    }
-    for (const Projectile& projectile : projectiles)
-        Rect(projectile.x, projectile.y, 11.0f, 1.0f, .85f, .30f);
-}
-
-void MovePlayer(float directionX, float directionY)
-{
-    const float baseMoveDistance = 24.0f;
-    playerX += directionX * baseMoveDistance;
-    playerY += directionY * baseMoveDistance;
-
-    const bool shiftHeld = (glutGetModifiers() & GLUT_ACTIVE_SHIFT) != 0;
-    if (shiftHeld && dashCooldown <= 0.0f)
-    {
-        const float dashDistance = 92.0f;
-        playerX += directionX * dashDistance;
-        playerY += directionY * dashDistance;
-        dashCooldown = 1.15f;
-        dashFlashTimer = 0.18f;
-    }
-}
-
-void DrawCoral(float x, float y, float r, float g, float b)
-{
-    Rect(x, y, 28, r, g, b);
-    Rect(x - 17, y + 24, 13, r, g, b);
-    Rect(x + 17, y + 28, 13, r, g, b);
-    Rect(x - 26, y + 42, 8, r, g, b);
-    Rect(x + 26, y + 48, 8, r, g, b);
-}
-
-void DrawWaterAnimation()
-{
-    // Small drifting particles make the water feel alive without hiding targets.
-    for (int i = 0; i < 14; ++i)
-    {
-        float phase = static_cast<float>(i) * 0.83f;
-        float x = fmodf(36.0f + i * 57.0f + gameTimeSeconds * (14.0f + i % 3 * 5.0f), 730.0f) + 30.0f;
-        float y = 180.0f + (i % 7) * 52.0f + sinf(gameTimeSeconds * 1.5f + phase) * 16.0f;
-        Rect(x, y, 5.0f, .62f, .92f, 1.0f, .55f);
-    }
-    for (int i = 0; i < 5; ++i)
-    {
-        float x = 110.0f + i * 150.0f + sinf(gameTimeSeconds + i) * 18.0f;
-        float y = 510.0f - fmodf(gameTimeSeconds * 28.0f + i * 91.0f, 260.0f);
-        Rect(x, y, 8.0f, .72f, .96f, 1.0f, .70f);
-    }
+    const float colors[][3]={{.005f,.015f,.025f},{.01f,.12f,.16f},{.08f,.04f,.14f}};WideRect(400,300,800,600,colors[endingIndex-1][0],colors[endingIndex-1][1],colors[endingIndex-1][2]);
+    if(endingIndex==1){DrawCenteredText(125,"ENDING: THE SILENT SEA",GLUT_BITMAP_TIMES_ROMAN_24);DrawWrappedText(130,235,"The coral burns. Humanity survives, but the ocean loses the memory it needed to heal. Years later, an empty tank repeats one voice every 47 seconds.",72);DrawCenteredText(380,"Yujin, I am still below.",GLUT_BITMAP_TIMES_ROMAN_24);}
+    else if(endingIndex==2){DrawCenteredText(125,"ENDING: THE BLUE JUDGEMENT",GLUT_BITMAP_TIMES_ROMAN_24);DrawWrappedText(130,235,"The device sleeps. The sea crosses every wall and washes the old world away. Centuries later, children hear Yujin's story inside a glowing reef.",72);}
+    else{DrawCenteredText(125,"ENDING: THE ONE WHO REMEMBERS",GLUT_BITMAP_TIMES_ROMAN_24);DrawWrappedText(130,220,"Yujin joins the coral and separates fear from memory. For 47 seconds, every human feels the pain of the sea. Neither side can return unchanged.",72);DrawCenteredText(380,"What is down there? Everything we forgot.",GLUT_BITMAP_TIMES_ROMAN_24);}DrawCenteredText(500,"ENTER - RETURN TO TITLE");
 }
 
 void SavePrototypePreview()
 {
-    if (screenshotSaved || gameTimeSeconds < 3.0f)
-        return;
-    std::vector<unsigned char> pixels(WINDOW_W * WINDOW_H * 3);
-    glReadPixels(0, 0, WINDOW_W, WINDOW_H, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
-    // Save a standard 24-bit BMP so the rendered prototype can be reviewed easily.
-    const unsigned int pixelBytes = WINDOW_W * WINDOW_H * 3;
-    const unsigned int fileSize = 54 + pixelBytes;
-    unsigned char header[54] = {'B', 'M', 0,  0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                                1,   0,   24, 0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    memcpy(header + 2, &fileSize, 4);
-    const int imageWidth = WINDOW_W;
-    const int imageHeight = WINDOW_H;
-    memcpy(header + 18, &imageWidth, 4);
-    memcpy(header + 22, &imageHeight, 4);
-    memcpy(header + 34, &pixelBytes, 4);
-    std::ofstream preview("prototype_preview.bmp", std::ios::binary);
-    preview.write(reinterpret_cast<const char*>(header), sizeof(header));
-    for (unsigned int i = 0; i < pixelBytes; i += 3)
-    {
-        preview.put(pixels[i + 2]);
-        preview.put(pixels[i + 1]);
-        preview.put(pixels[i]);
-    }
-    screenshotSaved = true;
+    if(previewSaved||gameTime<1.0f)return;
+    std::vector<unsigned char> pixels(WINDOW_W*WINDOW_H*3);
+    glReadPixels(0,0,WINDOW_W,WINDOW_H,GL_RGB,GL_UNSIGNED_BYTE,pixels.data());
+    std::ofstream preview("prototype_world.bmp",std::ios::binary);
+    if(!preview.is_open())return;
+    const unsigned int pixelBytes=WINDOW_W*WINDOW_H*3,fileSize=54+pixelBytes;
+    unsigned char header[54]={'B','M',0,0,0,0,0,0,0,0,54,0,0,0,40,0,0,0,0,0,0,0,0,0,0,0,1,0,24,0};
+    memcpy(header+2,&fileSize,4);memcpy(header+18,&WINDOW_W,4);memcpy(header+22,&WINDOW_H,4);memcpy(header+34,&pixelBytes,4);
+    preview.write(reinterpret_cast<const char*>(header),sizeof(header));
+    for(unsigned int i=0;i<pixelBytes;i+=3){preview.put(pixels[i+2]);preview.put(pixels[i+1]);preview.put(pixels[i]);}
+    previewSaved=true;
 }
 
-void DrawPlayerActor(const Transform2D&)
+void UpdatePlaying(float elapsed)
 {
-    DrawSubmarine();
-    if (dashFlashTimer > 0.0f)
-    {
-        Rect(playerX - (playerFacingRight ? 68.0f : -68.0f), playerY, 20.0f, .55f, .95f, 1.0f, .70f);
-        Rect(playerX - (playerFacingRight ? 92.0f : -92.0f), playerY, 12.0f, .55f, .95f, 1.0f, .50f);
-    }
+    oxygen=std::max(0.0f,oxygen-elapsed*.62f);if(lightOn&&power>0)power=std::max(0.0f,power-elapsed*.55f);if(power<=0)lightOn=false;
+    sonarCooldown=std::max(0.0f,sonarCooldown-elapsed);sonarPulse=std::max(0.0f,sonarPulse-elapsed);damageFlash=std::max(0.0f,damageFlash-elapsed);messageTimer=std::max(0.0f,messageTimer-elapsed);
+    for(int i=0;i<MIMIC_COUNT;++i){Mimic& m=mimics[i];float dx=playerX-m.x,dy=playerY-m.y,d=std::max(1.0f,sqrtf(dx*dx+dy*dy));bool alerted=d<(lightOn?175:105)||sonarPulse>.8f;
+        if(alerted){m.x+=dx/d*42*elapsed;m.y+=dy/d*42*elapsed;}else{m.x=m.homeX+cosf(gameTime*.65f+m.phase)*42;m.y=m.homeY+sinf(gameTime*.9f+m.phase)*24;}
+        if(d<42&&damageFlash<=0){hull=std::max(0.0f,hull-12);oxygen=std::max(0.0f,oxygen-4);damageFlash=.45f;ShowMessage("MARE: Hull impact. Reduce light and noise.",2.5f);m.x-=dx/d*85;m.y-=dy/d*85;}}
+    if(oxygen<=0||hull<=0)state=GameState::GameOver;
+}
+void Update(float elapsed){gameTime+=elapsed;if(state==GameState::Playing)UpdatePlaying(elapsed);}
+
+void MovePlayer(float dx,float dy)
+{if(state!=GameState::Playing)return;float d=15;if((glutGetModifiers()&GLUT_ACTIVE_SHIFT)!=0&&power>=3){d=42;power=std::max(0.0f,power-3);}playerX=std::max(45.0f,std::min(755.0f,playerX+dx*d));playerY=std::max(115.0f,std::min(535.0f,playerY+dy*d));if(dx!=0)playerFacingRight=dx>0;}
+
+void UseSonar()
+{
+    if(state!=GameState::Playing)return;if(sonarCooldown>0){ShowMessage("MARE: Sonar is recharging.",1.5f);return;}if(power<15){ShowMessage("MARE: Insufficient power for sonar.",2);return;}
+    power-=15;sonarCooldown=5;sonarPulse=1.25f;int nearest=-1;float nearestD=999999;
+    for(int i=0;i<LOG_COUNT;++i)if(!logs[i].collected){float d=DistanceSquared(playerX,playerY,logs[i].x,logs[i].y);if(d<nearestD){nearest=i;nearestD=d;}}
+    if(nearest>=0)ShowMessage(logs[nearest].x>playerX?"MARE: Memory signal detected to the east.":"MARE: Memory signal detected to the west.",2.5f);else ShowMessage("MARE: Primary signal detected at the trench heart.",2.5f);
 }
 
-void DrawPhotoEffectActor(const Transform2D&)
+void Interact()
 {
-    if (photoFlashRemaining <= 0.0f)
-        return;
-    Rect(400, 300, 800, 1.0f, 1.0f, 1.0f, 0.20f);
-    Rect(playerX - 48, playerY - 48, 12, 1.0f, 1.0f, 1.0f);
-    Rect(playerX + 48, playerY - 48, 12, 1.0f, 1.0f, 1.0f);
-    Rect(playerX - 48, playerY + 48, 12, 1.0f, 1.0f, 1.0f);
-    Rect(playerX + 48, playerY + 48, 12, 1.0f, 1.0f, 1.0f);
-    DrawText(playerX - 78, playerY - 76, "CLICK! " + lastDiscovery + " SAVED", GLUT_BITMAP_HELVETICA_12);
+    if(state!=GameState::Playing)return;for(int i=0;i<LOG_COUNT;++i)if(!logs[i].collected&&DistanceSquared(playerX,playerY,logs[i].x,logs[i].y)<58*58){logs[i].collected=true;selectedLog=i;std::ostringstream s;s<<"CORE MEMORY RECOVERED "<<CollectedLogCount()<<"/"<<LOG_COUNT<<" - PRESS TAB TO READ";ShowMessage(s.str(),4);power=std::min(100.0f,power+12);oxygen=std::min(100.0f,oxygen+8);return;}
+    if(DistanceSquared(playerX,playerY,742,300)<72*72){if(CollectedLogCount()<2)ShowMessage("HARIN: You came too quickly. Find the memories we left behind.",3.5f);else state=GameState::FinalChoice;return;}ShowMessage("MARE: Nothing to recover here.",1.5f);
+}
 }
 
-void DrawHudActor(const Transform2D&)
+void RenderScene()
 {
-    for (int i = 0; i < 10; ++i)
-    {
-        float fill = playerHealth / playerMaxHealth * 10.0f;
-        float segmentX = 34.0f + static_cast<float>(i) * 22.0f;
-        Rect(segmentX, 132.0f, 16.0f, i < fill ? .98f : .08f, i < fill ? .34f : .19f,
-             i < fill ? .40f : .28f);
-    }
-    for (int i = 0; i < 10; ++i)
-    {
-        float fill = static_cast<float>(playerExperience) / experienceToNextLevel * 10.0f;
-        float segmentX = 34.0f + static_cast<float>(i) * 22.0f;
-        Rect(segmentX, 154.0f, 16.0f, i < fill ? .98f : .08f, i < fill ? .82f : .19f,
-             i < fill ? .26f : .28f);
-    }
-    std::ostringstream hud;
-    hud << "HP " << static_cast<int>(playerHealth) << "/" << static_cast<int>(playerMaxHealth) << "  LV." << playerLevel
-        << "  XP " << playerExperience << "/" << experienceToNextLevel;
-    DrawText(24, 40, "LEVEL 1 - CORAL FARMING GROUNDS", GLUT_BITMAP_HELVETICA_18);
-    DrawText(24, 68, hud.str(), GLUT_BITMAP_HELVETICA_12);
-    DrawText(24, 94, "MOVE: WASD / ARROWS    DASH: SHIFT + MOVE    AUTO AIM: ACTIVE", GLUT_BITMAP_HELVETICA_12);
-    std::ostringstream progress;
-    progress << "DEFEATED " << enemiesDefeated << "/12    DMG " << projectileDamage << "    FIRE " << projectileCooldown
-             << "s";
-    DrawText(24, 181, progress.str(), GLUT_BITMAP_HELVETICA_12);
-    if (magnetTimer > 0.0f)
-        DrawText(24, 204, "MAGNET ACTIVE", GLUT_BITMAP_HELVETICA_12);
-    DrawText(24, 227, dashCooldown <= 0.0f ? "DASH READY" : "DASH RECHARGING", GLUT_BITMAP_HELVETICA_12);
-    if (levelComplete)
-        DrawText(265, 145, "LEVEL 1 COMPLETE! FARMING MASTERED", GLUT_BITMAP_HELVETICA_18);
+    PerformanceProfiler::Get().BeginFrame();glClearColor(.005f,.015f,.04f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    switch(state){case GameState::Title:DrawTitle();break;case GameState::Prologue:DrawPrologue();break;case GameState::Playing:DrawPlaying();break;case GameState::Paused:DrawPause();break;case GameState::LogViewer:DrawLogViewer();break;case GameState::GameOver:DrawGameOver();break;case GameState::FinalChoice:DrawFinalChoice();break;case GameState::Ending:DrawEnding();break;}
+    SavePrototypePreview();glutSwapBuffers();PerformanceProfiler::Get().EndFrame();
 }
 
-void InitializeSceneGraph()
+void Idle(){int now=glutGet(GLUT_ELAPSED_TIME);if(lastTick!=0)Update(std::min(.05f,(now-lastTick)*.001f));lastTick=now;glutPostRedisplay();}
+void MouseInput(int,int,int,int){}
+
+void KeyInput(unsigned char key,int,int)
 {
-    g_SceneGraph.reset(new SceneGraph());
-
-    Actor& world = g_SceneGraph->AddActor(std::unique_ptr<Actor>(new CallbackActor(
-        "World", [](float elapsedSeconds) { UpdateLevel(elapsedSeconds); })));
-    g_SceneGraph->AddActor(std::unique_ptr<Actor>(new CallbackActor(
-                               "Background", CallbackActor::UpdateCallback(),
-                               [](const Transform2D&) { DrawBackground(); })),
-                           &world);
-    g_SceneGraph->AddActor(std::unique_ptr<Actor>(new CallbackActor(
-                               "LevelEntities", CallbackActor::UpdateCallback(),
-                               [](const Transform2D&) { DrawLevelEntities(); })),
-                           &world);
-    g_SceneGraph->AddActor(std::unique_ptr<Actor>(new CallbackActor(
-                               "Player", CallbackActor::UpdateCallback(), DrawPlayerActor)),
-                           &world);
-    g_SceneGraph->AddActor(std::unique_ptr<Actor>(new CallbackActor(
-                               "PhotoEffect", CallbackActor::UpdateCallback(), DrawPhotoEffectActor)),
-                           &world);
-
-    Actor& overlay = g_SceneGraph->AddActor(std::unique_ptr<Actor>(new Actor("Overlay")));
-    g_SceneGraph->AddActor(std::unique_ptr<Actor>(new CallbackActor(
-                               "HUD", CallbackActor::UpdateCallback(), DrawHudActor)),
-                           &overlay);
+    if(state==GameState::Title){if(key==13){prologuePage=0;state=GameState::Prologue;}else if(key==27)std::exit(0);return;}
+    if(state==GameState::Prologue){if(key==13){if(prologuePage==0)prologuePage=1;else BeginDive();}else if(key==27)state=GameState::Title;return;}
+    if(state==GameState::Ending){if(key==13||key==27)state=GameState::Title;return;}
+    if(state==GameState::FinalChoice){if(key=='1'||key=='2'||(key=='3'&&CollectedLogCount()==LOG_COUNT)){endingIndex=key-'0';state=GameState::Ending;}else if(key==27)state=GameState::Playing;return;}
+    if(state==GameState::GameOver){if(key=='r'||key=='R')BeginDive();else if(key=='t'||key=='T'||key==27)state=GameState::Title;return;}
+    if(state==GameState::Paused){if(key==27)state=GameState::Playing;else if(key=='r'||key=='R')BeginDive();else if(key=='t'||key=='T')state=GameState::Title;return;}
+    if(state==GameState::LogViewer){if(key==27||key=='\t')state=stateBeforeOverlay;return;}
+    if(key=='w'||key=='W')MovePlayer(0,-1);if(key=='s'||key=='S')MovePlayer(0,1);if(key=='a'||key=='A')MovePlayer(-1,0);if(key=='d'||key=='D')MovePlayer(1,0);
+    if(key=='f'||key=='F'){if(power>0)lightOn=!lightOn;}if(key=='q'||key=='Q')UseSonar();if(key==' ')Interact();if(key=='\t'){stateBeforeOverlay=state;state=GameState::LogViewer;}if(key==27)state=GameState::Paused;
 }
 
-void RenderScene(void)
+void SpecialKeyInput(int key,int x,int y)
 {
-    PerformanceProfiler::Get().BeginFrame();
-    renderingSceneToHDR = true;
-    BindSceneTarget();
-    glClearColor(0.04f, 0.25f, 0.44f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    if (g_SceneGraph)
-        g_SceneGraph->Render();
-    renderingSceneToHDR = false;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    DrawPostProcess();
-    SavePrototypePreview();
-
-    glutSwapBuffers();
-    PerformanceProfiler::Get().EndFrame();
+    if(state==GameState::LogViewer&&CollectedLogCount()>0){int dir=key==GLUT_KEY_LEFT?-1:(key==GLUT_KEY_RIGHT?1:0);if(dir!=0)do{selectedLog=(selectedLog+dir+LOG_COUNT)%LOG_COUNT;}while(!logs[selectedLog].collected);return;}
+    if(key==GLUT_KEY_UP)KeyInput('w',x,y);if(key==GLUT_KEY_DOWN)KeyInput('s',x,y);if(key==GLUT_KEY_LEFT)KeyInput('a',x,y);if(key==GLUT_KEY_RIGHT)KeyInput('d',x,y);
 }
 
-void Idle(void)
+int RunGame(int argc,char** argv)
 {
-    int now = glutGet(GLUT_ELAPSED_TIME);
-    if (lastTick != 0)
+    if(argc>1&&std::string(argv[1])=="--smoke-test")
     {
-        float elapsedSeconds = (now - lastTick) * 0.001f;
-        gameTimeSeconds += elapsedSeconds;
-        if (g_SceneGraph)
-            g_SceneGraph->Update(elapsedSeconds);
-        photoFlashRemaining -= elapsedSeconds;
-        if (photoFlashRemaining < 0.0f)
-            photoFlashRemaining = 0.0f;
+        ResetDive();
+        bool resetOk=oxygen==100.0f&&power==100.0f&&hull==100.0f&&CollectedLogCount()==0;
+        logs[0].collected=logs[1].collected=logs[2].collected=true;
+        bool endingUnlocked=CollectedLogCount()==LOG_COUNT;
+        std::cout<<"[SMOKE] reset="<<(resetOk?"PASS":"FAIL")<<"\n";
+        std::cout<<"[SMOKE] core_logs="<<(endingUnlocked?"PASS":"FAIL")<<"\n";
+        std::cout<<"[SMOKE] endings="<<(endingUnlocked?"3":"2")<<"\n";
+        return resetOk&&endingUnlocked?0:1;
     }
-    lastTick = now;
-    RenderScene();
-}
-
-void MouseInput(int button, int state, int x, int y)
-{
-    RenderScene();
-}
-
-void KeyInput(unsigned char key, int x, int y)
-{
-    if (key == 'w' || key == 'W')
-        MovePlayer(0.0f, -1.0f);
-    if (key == 's' || key == 'S')
-        MovePlayer(0.0f, 1.0f);
-    if (key == 'a' || key == 'A')
-    {
-        MovePlayer(-1.0f, 0.0f);
-        playerFacingRight = false;
-    }
-    if (key == 'd' || key == 'D')
-    {
-        MovePlayer(1.0f, 0.0f);
-        playerFacingRight = true;
-    }
-    if (key == 27)
-        exit(0);
-    if (playerX < 35)
-        playerX = 35;
-    if (playerX > 765)
-        playerX = 765;
-    if (playerY < 135)
-        playerY = 135;
-    if (playerY > 535)
-        playerY = 535;
-}
-
-void SpecialKeyInput(int key, int x, int y)
-{
-    if (key == GLUT_KEY_UP)
-        KeyInput('w', x, y);
-    if (key == GLUT_KEY_DOWN)
-        KeyInput('s', x, y);
-    if (key == GLUT_KEY_LEFT)
-        KeyInput('a', x, y);
-    if (key == GLUT_KEY_RIGHT)
-        KeyInput('d', x, y);
-}
-
-int RunGame(int argc, char** argv)
-{
-    // Initialize GL things
-    glutInit(&argc, argv);
-    glutInitDisplayMode(GLUT_DEPTH | GLUT_DOUBLE | GLUT_RGBA);
-    glutInitWindowPosition(0, 0);
-    glutInitWindowSize(WINDOW_W, WINDOW_H);
-    glutCreateWindow("Moa's Little Sea Adventure");
-
-    glewInit();
-    if (glewIsSupported("GL_VERSION_3_0"))
-    {
-        std::cout << " GLEW Version is 3.0\n ";
-    }
-    else
-    {
-        std::cout << "GLEW 3.0 not supported\n ";
-    }
-
-    // Initialize Renderer
-    g_Renderer = new Renderer(static_cast<int>(WORLD_W), static_cast<int>(WORLD_H));
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    InitializeSpriteRenderer();
-    InitializePostProcess();
-    InitializeSceneGraph();
-    if (!g_Renderer->IsInitialized())
-    {
-        std::cout << "Renderer could not be initialized.. \n";
-    }
-
-    glutDisplayFunc(RenderScene);
-    glutIdleFunc(Idle);
-    glutKeyboardFunc(KeyInput);
-    glutMouseFunc(MouseInput);
-    glutSpecialFunc(SpecialKeyInput);
-
-    glutMainLoop();
-
-    delete g_Renderer;
-
-    return 0;
+    bool captureGameplay=argc>1&&std::string(argv[1])=="--capture-gameplay";
+    glutInit(&argc,argv);glutInitDisplayMode(GLUT_DEPTH|GLUT_DOUBLE|GLUT_RGBA);glutInitWindowPosition(60,30);glutInitWindowSize(WINDOW_W,WINDOW_H);glutCreateWindow("Depth 11,000 - Deep Sea Prototype");glewInit();
+    renderer=new Renderer(static_cast<int>(WORLD_W),static_cast<int>(WORLD_H));glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);InitializeSprites();if(captureGameplay)BeginDive();if(!renderer->IsInitialized())std::cout<<"Renderer could not be initialized.\n";
+    glutDisplayFunc(RenderScene);glutIdleFunc(Idle);glutKeyboardFunc(KeyInput);glutMouseFunc(MouseInput);glutSpecialFunc(SpecialKeyInput);glutMainLoop();delete renderer;if(gdiplusToken!=0)Gdiplus::GdiplusShutdown(gdiplusToken);return 0;
 }
