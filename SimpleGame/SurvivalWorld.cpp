@@ -120,7 +120,7 @@ void World::reset() {
         d.caches={{{18.5f,23},Scrap,2},{{43,36},Battery,1},{{8,23},Air,1},{{43,62},Food,1}};
         for(int j=0;j<14+i*3;++j) {
             Vec p{24.f+static_cast<float>((j*7)%54),19.f+static_cast<float>(j%3)}; if(j>7)p={41.f+static_cast<float>(j%3),30.f+(j-8)*4.f};
-            d.creatures.push_back({p,p,p,75.f+20*(j%2),0,0,j%2});
+            d.creatures.push_back({p,p,p,75.f+20*(j%2),0,0,j%2,(j/2+i)%4});
         }
     }
     say("물자를 모아 각 중계기를 고철 3개로 수리한 뒤 대피소로 돌아오세요.");
@@ -210,10 +210,23 @@ void World::attack(bool ranged) {
     cooldown=ranged?.8f:.6f;attackDuration=ranged?.5f:.45f;attackFx=attackDuration;noise=ranged?4.f:1.5f;
     attackKind=ranged?AttackKind::Harpoon:AttackKind::Melee;
     attackOrigin=player;attackDirection=facing;attackHit=false;
-    Creature* hit=nullptr;float nearest=ranged?10.f:1.8f;
+    Creature* hit=nullptr;float nearest=ranged?10.f:MELEE_REACH+.7f;
     for(auto& c:districts[district].creatures) {
         float d=distance(player,c.p);float dot=((c.p.x-player.x)*facing.x+(c.p.z-player.z)*facing.z)/std::max(.01f,d);
-        if(c.health>0&&d<nearest&&dot>(ranged?.94f:.25f)&&visible(player,c.p)){hit=&c;nearest=d;}
+        bool inReach=d<10.f&&dot>.94f;
+        if(!ranged){
+            // Distance from the creature's body to the same sector drawn by the swing effect.
+            float forward=(c.p.x-player.x)*facing.x+(c.p.z-player.z)*facing.z;
+            float sideways=std::abs((c.p.x-player.x)*facing.z-(c.p.z-player.z)*facing.x);
+            float angle=std::atan2(sideways,forward),gap=std::max(0.f,d-MELEE_REACH);
+            if(angle>MELEE_HALF_ANGLE){
+                float ax=std::cos(MELEE_HALF_ANGLE),az=std::sin(MELEE_HALF_ANGLE);
+                float along=std::max(0.f,std::min(MELEE_REACH,forward*ax+sideways*az));
+                gap=std::hypot(forward-ax*along,sideways-az*along);
+            }
+            inReach=forward>=0&&gap<=(c.kind?.62f:.32f);
+        }
+        if(c.health>0&&d<nearest&&inReach&&visible(player,c.p)){hit=&c;nearest=d;}
     }
     // Capture the actual strike/shot endpoint once; effects do not follow later movement or aim.
     attackEnd=attackOrigin;
@@ -332,6 +345,24 @@ int RunTests() {
     w.player=storage(FurnitureKind::Shelf,3).access;int scrapBefore=w.bag[Scrap],batteryBefore=w.bag[Battery];w.interact();
     check(w.bag[Scrap]==scrapBefore+3&&w.bag[Battery]==batteryBefore+1,"container transfers multiple item types");
     w.reset();check(!w.districts[0].furniture[0].searched&&w.districts[0].furniture[0].contents.size()==1,"new game restores furniture contents");
+    auto meleeProbe=[&](Vec target,int kind=0){
+        w.reset();w.mode=Mode::Playing;w.player={20,21};w.facing={1,0};
+        auto& mobs=w.districts[0].creatures;mobs.clear();mobs.push_back({target,target,target,75,0,0,kind});
+        w.attack(false);return mobs[0].health;
+    };
+    check(meleeProbe({22.3f,21})==35,"melee reaches visible swing outer edge");
+    check(meleeProbe({22.55f,21})==35,"melee hits body overlapping swing edge");
+    check(meleeProbe({22.8f,21},1)==35,"melee accounts for wider crawler body");
+    check(meleeProbe({23.f,21})==75,"melee misses beyond body and swing reach");
+    check(meleeProbe({20+2.3f*std::cos(1.1f),21+2.3f*std::sin(1.1f)})==35,"melee hits body overlapping sector side");
+    check(meleeProbe({20,23})==75&&meleeProbe({18.5f,21})==75,"melee excludes sides outside arc and rear");
+    w.player={8,10};w.facing={1,0};w.cooldown=0;
+    w.districts[0].creatures={{{10,10},{10,10},{10,10},75,0,0,0}};w.attack(false);
+    check(w.districts[0].creatures[0].health==75,"expanded melee cannot pass through walls");
+    w.reset();bool variations=true;
+    for(const auto& area:w.districts){bool seen[2][4]={};for(const auto& c:area.creatures)seen[c.kind][c.variant]=true;
+        for(int kind=0;kind<2;++kind)for(int v=0;v<4;++v)variations=variations&&seen[kind][v];}
+    check(variations,"both creature families spawn all four stable variants");
     // Flood-fill the actual collision map: every supply, relay and exit must be reachable on foot.
     for(int area=0;area<3;++area) {
         constexpr int GRID=WORLD_SIZE*2;bool visited[GRID][GRID]={};std::queue<std::pair<int,int>> queue;

@@ -266,11 +266,11 @@ void attackEffects() {
     Vec p=world.attackOrigin,d=world.attackDirection;
     glDisable(GL_LIGHTING);glDisable(GL_TEXTURE_2D);glDepthMask(GL_FALSE);
     if(world.attackKind==AttackKind::Melee) {
-        float base=std::atan2(d.x,d.z),end=base-.95f+1.9f*t;
+        float base=std::atan2(d.x,d.z),end=base-MELEE_HALF_ANGLE+2*MELEE_HALF_ANGLE*t;
         glBegin(GL_TRIANGLE_STRIP);
-        for(int i=0;i<=20;++i){float a=end-.75f+i*.75f/20;float fade=(i/20.f)*(1-t)*.7f;
+        for(int i=0;i<=20;++i){float a=std::max(base-MELEE_HALF_ANGLE,end-.75f+i*.75f/20);float fade=(i/20.f)*(1-t)*.7f;
             glColor4f(.4f,.95f,.85f,fade);glVertex3f(p.x+std::sin(a)*1.1f,1,p.z+std::cos(a)*1.1f);
-            glColor4f(.8f,1,.95f,fade);glVertex3f(p.x+std::sin(a)*1.85f,1,p.z+std::cos(a)*1.85f);}
+            glColor4f(.8f,1,.95f,fade);glVertex3f(p.x+std::sin(a)*MELEE_REACH,1,p.z+std::cos(a)*MELEE_REACH);}
         glEnd();
     }else {
         float travel=std::min(1.f,t*4),tail=std::max(0.f,travel-.18f);
@@ -287,18 +287,33 @@ void attackEffects() {
 void monster(const Creature& c,int index) {
     float x=c.p.x,z=c.p.z;
     if(c.health<=0){ellipsoid(x,.13f,z,.65f,.14f,.4f,{.16f,.19f,.19f});return;}
-    float t=world.time*5+index;Color skin=c.kind?Color{.26f,.31f,.3f}:Color{.32f,.39f,.37f};
+    int variant=c.variant%4;
+    const Color skins[]={{.28f,.43f,.35f},{.48f,.34f,.29f},{.31f,.35f,.53f},{.54f,.52f,.36f}};
+    const Color clothes[]={{.62f,.35f,.13f},{.65f,.72f,.65f},{.16f,.25f,.4f},{.3f,.19f,.15f}};
+    const Color eyes[]={{.35f,.95f,.8f},{1,.6f,.25f},{.68f,.55f,1},{.8f,.95f,.3f}};
+    float t=world.time*5+index;Color skin=skins[variant],cloth=clothes[variant];
     if(c.kind) {
         ellipsoid(x,.5f,z,.6f,.35f,.7f,skin);
+        if(variant==0){for(int j=0;j<3;++j)ellipsoid(x,.72f,z-.35f+j*.3f,.48f,.17f,.13f,{.16f,.29f,.22f});}
+        if(variant==1){for(int j=0;j<5;++j){float a=j*2*PI/5;rod(x+std::cos(a)*.35f,.65f,z+std::sin(a)*.4f,x+std::cos(a)*.75f,1.05f,z+std::sin(a)*.8f,.09f,{.68f,.51f,.35f});}}
+        if(variant==2){for(int j=0;j<4;++j)ellipsoid(x-.3f+(j%2)*.6f,.75f,z-.25f+(j/2)*.5f,.16f,.16f,.16f,{.45f,.65f,.72f});}
+        if(variant==3){for(int j=0;j<2;++j){float side=j?1.f:-1.f;rod(x+side*.4f,.5f,z+.3f,x+side*.95f,.35f,z+.85f,.13f,skin);rod(x+side*.95f,.35f,z+.85f,x+side*.6f,.45f,z+1.2f,.09f,{.65f,.59f,.38f});}}
         for(int k=0;k<6;++k){float a=k*PI/3;rod(x,.5f,z,x+std::cos(a),.1f,z+std::sin(a),.055f,{.21f,.33f,.3f});}
     }else {
         ellipsoid(x,.95f,z,.25f,.65f,.23f,skin);ellipsoid(x,1.67f,z+.12f,.24f,.27f,.28f,{.4f,.45f,.4f});
+        // Drowned worker, medic, security guard and ragged civilian.
+        box(x-.27f,.64f,z-.24f,.54f,.65f,.5f,cloth);
+        box(x-.28f,.73f,z+.27f,.56f,.08f,.025f,{.13f,.18f,.17f});
+        if(variant==0){ellipsoid(x,1.9f,z+.12f,.29f,.13f,.3f,{.75f,.52f,.15f});box(x-.3f,1.03f,z+.27f,.6f,.1f,.03f,{.78f,.72f,.38f});}
+        if(variant==1){box(x+.08f,1.04f,z+.28f,.06f,.2f,.02f,{.65f,.14f,.12f});box(x+.01f,1.11f,z+.28f,.2f,.06f,.02f,{.65f,.14f,.12f});box(x-.28f,.45f,z-.23f,.56f,.22f,.5f,cloth);}
+        if(variant==2){box(x-.22f,.87f,z+.28f,.44f,.35f,.09f,{.09f,.16f,.2f});ellipsoid(x,1.89f,z+.12f,.27f,.11f,.29f,cloth);box(x-.17f,1.59f,z+.34f,.34f,.12f,.08f,{.08f,.14f,.17f});}
+        if(variant==3){for(int j=0;j<3;++j)box(x-.25f+j*.18f,.48f+(j%2)*.08f,z+.05f,.12f,.22f,.22f,cloth);rod(x-.2f,1.3f,z-.15f,x-.4f,1.85f,z-.12f,.045f,{.13f,.32f,.2f});}
         rod(x-.2f,1.2f,z,x-.6f,.4f+std::sin(t)*.1f,z+.25f,.07f,skin);
         rod(x+.2f,1.2f,z,x+.6f,.4f-std::sin(t)*.1f,z+.25f,.07f,skin);
         rod(x-.12f,.55f,z,x-.25f,.08f,z+std::sin(t)*.15f,.07f,skin);
         rod(x+.12f,.55f,z,x+.25f,.08f,z-std::sin(t)*.15f,.07f,skin);
     }
-    glDisable(GL_LIGHTING);ellipsoid(x-.09f,c.kind?.65f:1.7f,z+.36f,.045f,.035f,.04f,{.35f,.95f,.8f});ellipsoid(x+.09f,c.kind?.65f:1.7f,z+.36f,.045f,.035f,.04f,{.35f,.95f,.8f});glEnable(GL_LIGHTING);
+    glDisable(GL_LIGHTING);ellipsoid(x-.09f,c.kind?.65f:1.7f,z+.36f,.045f,.035f,.04f,eyes[variant]);ellipsoid(x+.09f,c.kind?.65f:1.7f,z+.36f,.045f,.035f,.04f,eyes[variant]);glEnable(GL_LIGHTING);
     if(c.memory>0)label(x,2.2f,z,"!",{1,.4f,.23f});
 }
 void ground() {
@@ -529,14 +544,19 @@ int RunSurvivalGame(int argc,char** argv) {
     if(argc>1&&std::string(argv[1])=="--smoke-test")return abyss::RunTests();
     std::string option=argc>1?argv[1]:"";
     bool tooltipCapture=option.size()==19&&option.compare(0,18,"--capture-tooltip-")==0&&option[18]>='0'&&option[18]<='5';
-    capture=option=="--capture-gameplay"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
+    capture=option=="--capture-gameplay"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
     captureDistrict=argc>1&&std::string(argv[1])=="--capture-stage-two"?1:0;
     world.reset();if(capture){world.mode=Mode::Playing;world.district=captureDistrict;world.player={43,23};cameraX=43;cameraZ=35;zoom=36;}
     if(option=="--capture-interior"||option=="--capture-search"){world.player={15,13};cameraX=15;cameraZ=10;zoom=10;
         if(option=="--capture-search"){world.player=world.districts[0].furniture[0].access;world.interact();}}
     if(option=="--capture-clinic"||option=="--capture-lab"){const auto& b=world.districts[0].buildings[option=="--capture-clinic"?1:5];world.player={b.x+b.w*.5f,b.z+b.d*.7f};cameraX=b.x+b.w*.5f;cameraZ=b.z+b.d*.5f;zoom=11;}
     if(option=="--capture-melee"||option=="--capture-harpoon"){
-        world.facing={1,0};world.attack(option=="--capture-harpoon");world.attackFx=world.attackDuration*.55f;zoom=11;
+        world.player={37,20};cameraX=37;cameraZ=20;world.facing={1,0};world.attack(option=="--capture-harpoon");world.attackFx=world.attackDuration*.55f;zoom=11;
+    }
+    if(option=="--capture-monsters"){
+        auto& creatures=world.districts[0].creatures;creatures.clear();
+        for(int kind=0;kind<2;++kind)for(int v=0;v<4;++v){Vec p{37.f+v*2.f,18.5f+kind*2.5f};creatures.push_back({p,p,p,75,0,0,kind,v});}
+        world.player={40,23};cameraX=40;cameraZ=20;zoom=7;
     }
     if(option=="--capture-help")showHelp=true;
     if(option=="--capture-inventory")world.mode=Mode::Inventory;

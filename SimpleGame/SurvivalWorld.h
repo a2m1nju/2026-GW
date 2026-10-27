@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <array>
 #include <string>
 #include <vector>
@@ -8,6 +8,8 @@ namespace abyss
 struct Vec { float x, z; };
 struct Box { float x, z, w, d, h; int kind; };
 constexpr int WORLD_SIZE=84;
+constexpr float MELEE_REACH=2.3f;
+constexpr float MELEE_HALF_ANGLE=1.05f;
 enum class BuildingKind { Home, Clinic, Market, Workshop, Lab, Chapel, Utility };
 struct Room { Box bounds; const char* name; int finish; };
 struct Building { float x, z, w, d, h; const char* name; int style; BuildingKind type; std::vector<Room> rooms; std::vector<Box> partitions; };
@@ -27,7 +29,7 @@ struct Furniture {
     const char* name() const;
 };
 struct Cache { Vec p; Item item; int count; bool taken = false; };
-struct Creature { Vec p, home, target; float health = 75, memory = 0, bite = 0; int kind = 0; };
+struct Creature { Vec p, home, target; float health = 75, memory = 0, bite = 0; int kind = 0; int variant = 0; };
 struct District {
     const char* name;
     const char* subtitle;
