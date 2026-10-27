@@ -13,4 +13,6 @@
 *.db 
 /SimpleGame/Debug/
 /SimpleGame/prototype_world.*
+/SimpleGame/Release/
+/SimpleGame/survival_preview.bmp
 

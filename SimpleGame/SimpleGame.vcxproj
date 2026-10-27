@@ -151,6 +151,17 @@
       <AdditionalLibraryDirectories>.\Dependencies\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
+  <!-- Optional symbol-free build for machines whose installed PDB server is incompatible. -->
+  <ItemDefinitionGroup Condition="'$(NereidNoSymbols)'=='true'">
+    <ClCompile>
+      <DebugInformationFormat>None</DebugInformationFormat>
+      <WholeProgramOptimization>false</WholeProgramOptimization>
+    </ClCompile>
+    <Link>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
+      <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
+    </Link>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <Text Include="ReadMe.txt" />
   </ItemGroup>
@@ -158,6 +169,7 @@
     <ClInclude Include="Actor.h" />
     <ClInclude Include="CallbackActor.h" />
     <ClInclude Include="Game.h" />
+    <ClInclude Include="SurvivalWorld.h" />
     <ClInclude Include="PerformanceProfiler.h" />
     <ClInclude Include="Renderer.h" />
     <ClInclude Include="SceneGraph.h" />
@@ -168,6 +180,8 @@
     <ClCompile Include="Actor.cpp" />
     <ClCompile Include="CallbackActor.cpp" />
     <ClCompile Include="Game.cpp" />
+    <ClCompile Include="SurvivalWorld.cpp" />
+    <ClCompile Include="SurvivalGame.cpp" />
     <ClCompile Include="PerformanceProfiler.cpp" />
     <ClCompile Include="Renderer.cpp" />
     <ClCompile Include="SceneGraph.cpp" />

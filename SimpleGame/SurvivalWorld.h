@@ -1,0 +1,51 @@
+#pragma once
+#include <array>
+#include <string>
+#include <vector>
+
+namespace abyss
+{
+struct Vec { float x, z; };
+struct Box { float x, z, w, d, h; int kind; };
+struct Building { float x, z, w, d, h; const char* name; int style; };
+enum Item { Air, Food, Medicine, Battery, Scrap, Harpoon, ItemCount };
+struct Cache { Vec p; Item item; int count; bool taken = false; };
+struct Creature { Vec p, home, target; float health = 75, memory = 0, bite = 0; int kind = 0; };
+struct District {
+    const char* name;
+    const char* subtitle;
+    std::vector<Building> buildings;
+    std::vector<Box> walls;
+    std::vector<Cache> caches;
+    std::vector<Creature> creatures;
+    Vec relay;
+    bool repaired = false;
+};
+enum class Mode { Title, Playing, Paused, Inventory, Map, Dead, Won };
+struct World {
+    std::array<District, 3> districts;
+    std::array<int, ItemCount> bag{};
+    Vec player{6, 21}, facing{.7071f, -.7071f};
+    float health = 100, oxygen = 100, hunger = 100, stamina = 100, battery = 100;
+    float time = 0, cooldown = 0, hurt = 0, noise = 0, attackFx = 0, messageTime = 0;
+    bool lamp = true, crouch = false, sprint = false, moving = false;
+    int district = 0, kills = 0;
+    Mode mode = Mode::Title;
+    std::string message;
+    void reset();
+    bool blocked(int area, Vec p, float radius = .28f) const;
+    bool visible(Vec from, Vec to) const;
+    void move(Vec& p, Vec delta, float radius = .28f);
+    void update(float dt, Vec screenMove, bool run);
+    void interact();
+    void attack(bool ranged);
+    void consume(Item item);
+    void say(const std::string& text);
+    int repairedCount() const;
+    const char* prompt() const;
+    std::string snapshot() const;
+};
+float distance(Vec a, Vec b);
+int RunTests();
+}
+int RunSurvivalGame(int argc, char** argv);

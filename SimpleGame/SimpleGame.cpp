@@ -10,8 +10,9 @@ but WITHOUT ANY WARRANTY.
 
 #include "stdafx.h"
 #include "Game.h"
+#include "SurvivalWorld.h"
 
 int main(int argc, char** argv)
 {
-    return RunGame(argc, argv);
+    return RunSurvivalGame(argc, argv);
 }
