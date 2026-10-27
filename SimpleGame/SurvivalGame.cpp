@@ -88,6 +88,63 @@ void lamp(float x,float z,bool warm) {
     glDisable(GL_LIGHTING);box(x+.4f,3.53f,z-.14f,.5f,.06f,.28f,hue);glEnable(GL_LIGHTING);
     glow(x+.65f,.045f,z,2.3f,hue);
 }
+void itemModel(Item item,float x,float y,float z,float scale=1) {
+    glPushMatrix();glTranslatef(x,y,z);glScalef(scale,scale,scale);
+    switch(item) {
+    case Air:
+        rod(0,.15f,0,0,.9f,0,.22f,{.23f,.65f,.61f});
+        ellipsoid(0,.15f,0,.22f,.12f,.22f,{.25f,.55f,.55f});ellipsoid(0,.9f,0,.22f,.12f,.22f,{.4f,.7f,.67f});
+        box(-.23f,.3f,-.23f,.46f,.1f,.46f,{.8f,.85f,.73f});rod(0,1,0,0,1.13f,0,.06f,{.8f,.65f,.3f});rod(-.15f,1.13f,0,.15f,1.13f,0,.04f,{.6f,.65f,.62f});break;
+    case Food:
+        box(-.3f,.03f,-.2f,.43f,.6f,.3f,{.7f,.55f,.25f});box(-.29f,.26f,.11f,.4f,.18f,.02f,{.8f,.78f,.57f});
+        rod(.24f,.05f,.03f,.24f,.4f,.03f,.2f,{.5f,.62f,.35f});rod(.24f,.4f,.03f,.24f,.43f,.03f,.21f,{.7f,.75f,.69f});break;
+    case Medicine:
+        box(-.37f,.05f,-.22f,.74f,.48f,.44f,{.76f,.79f,.7f});rod(-.17f,.65f,0,.17f,.65f,0,.04f,{.4f,.5f,.47f});rod(-.17f,.51f,0,-.17f,.65f,0,.04f,{.4f,.5f,.47f});rod(.17f,.51f,0,.17f,.65f,0,.04f,{.4f,.5f,.47f});
+        box(-.055f,.14f,.23f,.11f,.29f,.02f,{.13f,.57f,.5f});box(-.15f,.23f,.23f,.3f,.1f,.02f,{.13f,.57f,.5f});break;
+    case Battery:
+        box(-.3f,.03f,-.21f,.6f,.64f,.42f,{.16f,.23f,.28f});box(-.31f,.17f,-.22f,.62f,.2f,.44f,{.86f,.57f,.17f});
+        rod(-.15f,.67f,0,-.15f,.79f,0,.06f,{.7f,.73f,.68f});rod(.15f,.67f,0,.15f,.79f,0,.06f,{.7f,.73f,.68f});box(-.15f,.47f,.22f,.3f,.07f,.02f,{.5f,.9f,.8f});break;
+    case Scrap:
+        box(-.4f,.04f,-.3f,.65f,.09f,.6f,{.45f,.31f,.19f});box(-.22f,.13f,-.17f,.65f,.1f,.38f,{.44f,.5f,.5f});
+        rod(-.35f,.24f,.23f,.25f,.24f,-.15f,.065f,{.63f,.58f,.4f});rod(.25f,.24f,-.15f,.35f,.5f,-.15f,.065f,{.63f,.58f,.4f});break;
+    case Harpoon:
+        for(int i=0;i<3;++i){float xx=-.16f+i*.16f;rod(xx,.08f,-.48f,xx,.18f,.52f,.026f,{.65f,.78f,.79f});
+            glDisable(GL_TEXTURE_2D);color({.8f,.85f,.83f});glPushMatrix();glTranslatef(xx,.18f,.52f);glutSolidCone(.075f,.24f,8,1);glPopMatrix();glEnable(GL_TEXTURE_2D);}
+        box(-.25f,.07f,-.08f,.5f,.13f,.09f,{.45f,.31f,.18f});break;
+    default:break;
+    }
+    glPopMatrix();
+}
+void drawFurniture(const Furniture& f) {
+    const auto& b=f.bounds;float x=b.x,y=.15f,z=b.z,w=b.w,h=b.h,d=b.d;
+    Color wood{.35f,.29f,.2f},metal{.31f,.4f,.39f};
+    if(f.kind==FurnitureKind::Rug){box(x,.155f,z,w,.015f,d,{.23f,.35f,.34f});for(int i=0;i<5;++i)box(x+.1f,.173f,z+.2f+i*.5f,w-.2f,.01f,.045f,{.42f,.4f,.28f});return;}
+    if(f.kind==FurnitureKind::Bed){box(x,y,z,w,.25f,d,wood);box(x+.06f,y+.25f,z+.05f,w-.12f,.18f,d-.1f,{.58f,.61f,.48f});box(x+.12f,y+.44f,z+.1f,w-.24f,.12f,.36f,{.73f,.72f,.57f});box(x+.05f,y+.44f,z+.65f,w-.1f,.05f,d-.7f,{.2f,.41f,.42f});box(x,y,z,w,.75f,.09f,wood);return;}
+    if(f.kind==FurnitureKind::Table||f.kind==FurnitureKind::Chair){float top=f.kind==FurnitureKind::Table?.72f:.4f;
+        for(int i=0;i<4;++i)box(x+(i%2)*(w-.08f),y,z+(i/2)*(d-.08f),.08f,top,.08f,wood);
+        box(x,y+top,z,w,.08f,d,wood);
+        if(f.kind==FurnitureKind::Chair)box(x,y+top,z,w,.45f,.07f,wood);
+        else{ellipsoid(x+w*.45f,y+top+.09f,z+d*.5f,.22f,.025f,.2f,{.66f,.7f,.58f});rod(x+w*.8f,y+top+.08f,z+d*.4f,x+w*.8f,y+top+.25f,z+d*.4f,.07f,{.42f,.57f,.52f});}return;}
+    Color c=f.kind==FurnitureKind::Fridge?metal:wood;
+    box(x,y,z,w,h,.07f,c);box(x,y,z,.08f,h,d,c);box(x+w-.08f,y,z,.08f,h,d,c);box(x,y+h-.07f,z,w,.07f,d,c);box(x,y,z,w,.09f,d,c);
+    if(f.kind==FurnitureKind::Shelf){
+        for(int level=1;level<=3;++level){float yy=y+level*.43f;box(x,yy,z,w,.05f,d,c);
+            for(int j=0;j<4;++j){float xx=x+.2f+j*.36f;box(xx,yy+.05f,z+.12f,.14f,.19f+(j%2)*.1f,.25f,j%2?Color{.3f,.46f,.43f}:Color{.52f,.4f,.25f});}}
+    }else if(f.kind==FurnitureKind::Drawers){
+        for(int row=0;row<3;++row){float yy=y+.08f+row*.27f,offset=f.searched&&row==1?.33f:0;
+            box(x+.06f,yy,z+d-.08f+offset,w-.12f,.24f,.08f,c);rod(x+w*.35f,yy+.12f,z+d+.02f+offset,x+w*.65f,yy+.12f,z+d+.02f+offset,.025f,{.63f,.63f,.46f});
+            if(offset>0)box(x+.08f,yy,z+.1f,w-.16f,.03f,d+offset-.2f,{.16f,.2f,.19f});}
+    }else{
+        int doors=f.kind==FurnitureKind::Wardrobe?2:1;
+        for(int side=0;side<doors;++side){float dw=w/doors;
+            glPushMatrix();glTranslatef(x+side*dw,y,z+d);if(f.searched)glRotatef(-65,0,1,0);
+            box(0,0,0,dw-.025f,h,.08f,c);rod(dw-.14f,h*.45f,.12f,dw-.14f,h*.65f,.12f,.025f,{.67f,.69f,.57f});
+            if(f.kind==FurnitureKind::Fridge)box(.03f,h*.7f,.085f,dw-.06f,.025f,.015f,{.12f,.21f,.22f});glPopMatrix();}
+        if(f.kind==FurnitureKind::Fridge){for(int j=1;j<4;++j)box(x+.08f,y+j*.4f,z+.1f,w-.16f,.035f,d-.15f,{.55f,.6f,.54f});}
+        else{rod(x+.1f,y+h-.35f,z+d*.5f,x+w-.1f,y+h-.35f,z+d*.5f,.025f,metal);for(int j=0;j<3;++j)box(x+.15f+j*.3f,y+.55f,z+.25f,.2f,.95f,.15f,{.18f,.31f,.29f});}
+    }
+    if(f.searchable())box(x+w-.17f,y+h-.2f,z+d+.1f,.08f,.08f,.015f,f.searched?Color{.17f,.27f,.26f}:Color{.66f,.66f,.42f});
+}
 void drawBuilding(const Building& b) {
     const float x=b.x,z=b.z,w=b.w,d=b.d,h=b.h;
     bool inside=world.player.x>x-.8f&&world.player.x<x+w+.8f&&world.player.z>z-.8f&&world.player.z<z+d+1;
@@ -109,10 +166,8 @@ void drawBuilding(const Building& b) {
         if(!inside){box(wx,1.2f,z+d,.85f,1.05f,.04f,{.035f,.11f,.13f});box(wx,1.23f,z+d+.03f,.82f,.06f,.08f,{.35f,.45f,.42f});box(wx+.4f,1.2f,z+d+.04f,.04f,1.05f,.04f,{.32f,.41f,.38f});}
         box(x+w,1.1f,z+.8f+j*1.8f,.04f,inside?.12f:1.1f,1.15f,{.05f,.18f,.19f});
     }
-    // Interiors: cabinets, beds, counters, debris.
-    box(x+.6f,.15f,z+.6f,w-1.2f,1.05f,.6f,{.19f,.26f,.25f});
-    for(int i=0;i<int(w)-2;++i){box(x+.8f+i,1.2f,z+.7f,.35f,.3f,.35f,i%2?Color{.38f,.27f,.16f}:Color{.2f,.4f,.38f});}
-    box(x+.7f,.2f,z+d*.5f,1.4f,.6f,1,{.18f,.21f,.19f});box(x+.74f,.8f,z+d*.5f,1.3f,.14f,.9f,{.37f,.42f,.34f});
+    for(const auto& f:world.districts[world.district].furniture)
+        if(f.bounds.x>=x&&f.bounds.x<x+w&&f.bounds.z>=z&&f.bounds.z<z+d)drawFurniture(f);
     if(!inside) {
         box(x-.15f,h,z-.15f,w+.3f,.22f,d+.3f,{.15f,.23f,.24f});
         // Raised seams, parapets and rooftop air exchangers.
@@ -240,7 +295,8 @@ void decor() {
     if(world.district==1)for(int i=0;i<3;++i){float x=23+i*4.f;box(x,.1f,3,2.7f,.9f,1.5f,{.29f,.22f,.16f});for(int j=0;j<2;++j)rod(x+j*2.5f,0,3,x+j*2.5f,2.3f,3,.045f,{.3f,.31f,.24f});box(x-.2f,2.3f,2.8f,3.1f,.12f,2,{.36f,.3f,.2f});}
     if(world.district==2)for(int i=0;i<4;++i){float x=5+i*1.8f;rod(x,0,4,x,3.7f,4,.68f,{.25f,.32f,.3f});rod(x,3.5f,4,x+1.8f,3.5f,4,.14f,{.4f,.25f,.15f});}
     auto& d=world.districts[world.district];
-    for(const auto& c:d.caches){Color hue=c.taken?Color{.14f,.19f,.18f}:Color{.35f,.39f,.28f};box(c.p.x-.4f,0,c.p.z-.3f,.8f,.55f,.6f,hue);box(c.p.x-.43f,.55f,c.p.z-.33f,.86f,.08f,.66f,hue);box(c.p.x-.2f,.2f,c.p.z+.31f,.4f,.17f,.025f,c.taken?Color{.1f,.15f,.15f}:Color{.5f,.78f,.64f});if(!c.taken&&distance(c.p,world.player)<3)label(c.p.x-.3f,1,c.p.z,"보급 물자",{.7f,.86f,.66f});}
+    for(const auto& c:d.caches)if(!c.taken){itemModel(c.item,c.p.x,.05f,c.p.z);if(distance(c.p,world.player)<3)label(c.p.x-.3f,1.35f,c.p.z,itemInfo(c.item).name,{.7f,.86f,.66f});}
+    int nearby=world.nearbyFurniture();if(nearby>=0){const auto& f=d.furniture[nearby];label(f.bounds.x,f.bounds.h+.45f,f.bounds.z+f.bounds.d,f.searched?"조사 완료":f.name(),{.7f,.86f,.66f});}
     Vec r=d.relay;box(r.x-.6f,0,r.z-.45f,1.2f,1.9f,.9f,{.19f,.26f,.25f});box(r.x-.45f,1,r.z+.46f,.9f,.6f,.025f,d.repaired?Color{.2f,.8f,.6f}:Color{.65f,.32f,.13f});rod(r.x,1.9f,r.z,r.x,5,r.z,.055f,{.4f,.47f,.43f});rod(r.x-1,4,r.z,r.x+1,4,r.z,.04f,{.35f,.44f,.43f});label(r.x-.7f,2.3f,r.z,d.repaired?"중계기 가동 중":"신호 중계기",{.7f,.8f,.68f});
     if(world.district==0){box(4,0,18,3.3f,1.9f,1.7f,{.23f,.36f,.36f});box(4.3f,.6f,19.73f,1.6f,.9f,.05f,{.13f,.6f,.56f});rod(6.6f,0,19,6.6f,2.5f,19,.22f,{.52f,.56f,.45f});label(4,2.3f,19,"오르페우스 / 대피소",{.6f,.93f,.8f});glow(6,.05f,21,2.6f,{.16f,.63f,.56f});}
     for(int side=0;side<2;++side){if((side==0&&world.district==0)||(side==1&&world.district==2))continue;float x=side?40.4f:1.6f;box(x-.25f,0,18.6f,.5f,3.5f,.5f,{.29f,.38f,.37f});box(x-.25f,0,23,.5f,3.5f,.5f,{.29f,.38f,.37f});box(x-.3f,3.2f,18.6f,.6f,.3f,4.9f,{.25f,.37f,.35f});label(x,3.8f,21,side?"다음 구역 >":"< 이전 구역",{.4f,.9f,.85f});glow(x,.04f,21,1.8f,{.15f,.64f,.62f});}
@@ -256,6 +312,40 @@ void water() {
 }
 void rect(float x,float y,float w,float h,Color c,float alpha=1) {color(c,alpha);glBegin(GL_QUADS);glVertex2f(x,y);glVertex2f(x+w,y);glVertex2f(x+w,y+h);glVertex2f(x,y+h);glEnd();}
 void text(float x,float y,const std::string& s,Color c={.78f,.86f,.84f},void* font=GLUT_BITMAP_HELVETICA_12) {color(c);glRasterPos2f(x,y);drawUnicode(s,font==GLUT_BITMAP_HELVETICA_18);}
+void itemPreview(Item item,int x,int y,int size) {
+    glPushAttrib(GL_ALL_ATTRIB_BITS);
+    glViewport(x,height-y-size,size,size);glEnable(GL_SCISSOR_TEST);glScissor(x,height-y-size,size,size);
+    glDepthMask(GL_TRUE);glClear(GL_DEPTH_BUFFER_BIT);glEnable(GL_DEPTH_TEST);glEnable(GL_LIGHTING);glEnable(GL_LIGHT0);glEnable(GL_NORMALIZE);
+    glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glOrtho(-.85,.85,-.65,1.05,-10,10);
+    glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();glRotatef(24,1,0,0);glRotatef(-32,0,1,0);
+    GLfloat light[]={-3,5,5,0};glLightfv(GL_LIGHT0,GL_POSITION,light);
+    glBindTexture(GL_TEXTURE_2D,stone);itemModel(item,0,-.1f,0);
+    glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);glPopAttrib();
+}
+void inventory() {
+    float x=width*.5f-310,y=height*.5f-230;
+    rect(x,y,620,460,{.025f,.075f,.09f},.98f);text(x+25,y+38,"탐사 가방",{.75f,.9f,.83f},GLUT_BITMAP_HELVETICA_18);
+    text(x+25,y+62,"항목에 마우스를 올리면 기능과 사용법을 확인할 수 있습니다.",{.48f,.7f,.67f});
+    int hovered=-1;
+    for(int i=0;i<ItemCount;++i){float row=y+80+i*49;
+        bool over=mouseKnown&&mouseX>=x+18&&mouseX<x+602&&mouseY>=row&&mouseY<row+46;
+        if(over)hovered=i;
+        rect(x+18,row,584,46,over?Color{.08f,.21f,.23f}:Color{.035f,.1f,.12f});
+        itemPreview(static_cast<Item>(i),static_cast<int>(x+27),static_cast<int>(row+2),42);
+        text(x+87,row+29,itemInfo(static_cast<Item>(i)).name,{.8f,.87f,.8f},GLUT_BITMAP_HELVETICA_18);
+        text(x+330,row+29,i<4?std::to_string(i+1)+" 키로 사용":"재료 / 탄약",{.49f,.68f,.65f});
+        text(x+525,row+29,std::to_string(world.bag[i])+"개",world.bag[i]>0?Color{.82f,.77f,.47f}:Color{.4f,.49f,.48f});
+    }
+    text(x+25,y+407,"1~4 사용 / Tab 닫기 / 게임 일시 정지 중");
+    text(x+25,y+435,"실내 물자는 선반·서랍장·옷장·냉장고를 E로 조사하세요.",{.49f,.68f,.65f});
+    if(hovered>=0){const auto& info=itemInfo(static_cast<Item>(hovered));
+        float tx=std::max(8.f,std::min(width-448.f,mouseX+18.f));float ty=std::max(8.f,std::min(height-142.f,mouseY+20.f));
+        rect(tx,ty,440,132,{.015f,.045f,.06f},.99f);rect(tx,ty,3,132,{.35f,.77f,.66f});
+        text(tx+18,ty+29,info.name,{.76f,.92f,.8f},GLUT_BITMAP_HELVETICA_18);
+        text(tx+18,ty+58,info.description);text(tx+18,ty+85,info.usage,{.63f,.8f,.73f});
+        text(tx+18,ty+113,world.bag[hovered]>0?"보유: "+std::to_string(world.bag[hovered])+"개":"보유한 물자가 없습니다.",{.82f,.73f,.44f});
+    }
+}
 void meter(float x,float y,const char* name,float value,Color c) {
     text(x,y,name);text(x+142,y,std::to_string(static_cast<int>(value)),c);rect(x,y+8,165,4,{.12f,.22f,.24f});rect(x,y+8,165*value/100,4,c);
 }
@@ -268,7 +358,7 @@ void mapPanel(bool large) {
     rect(mx+world.player.x*s-3,my+world.player.z*s-3,6,6,{.6f,1,.92f});
     if(world.district<2)rect(mx+40*s,my+20*s,2*s,2*s,{.3f,.68f,.75f});
     if(world.district>0)rect(mx,my+20*s,2*s,2*s,{.3f,.68f,.75f});
-    if(large){text(mx-5,my+42*s+50,"청록: 현재 위치·통로 / 노랑: 물자 / 주황: 중계기");text(mx-5,my+42*s+75,"거주구  ↔  소금 시장  ↔  옛 산업시설");}
+    if(large){text(mx-5,my+42*s+50,"청록: 위치·통로 / 노랑: 실외 물자 / 주황: 중계기");text(mx-5,my+42*s+75,"거주구  ↔  소금 시장  ↔  옛 산업시설");}
 }
 void hud() {
     glDisable(GL_FOG);glDisable(GL_LIGHTING);glDisable(GL_DEPTH_TEST);glDisable(GL_TEXTURE_2D);
@@ -286,17 +376,15 @@ void hud() {
     rect(20,height-96.f,width-40.f,76,{.018f,.052f,.065f},.94f);
     text(36,height-70.f,"WASD 이동   Shift 달리기   C 웅크리기   F 조명   E 상호작용   Space 근접 공격   마우스 왼쪽 작살",{.68f,.79f,.76f});
     text(36,height-43.f,"1 산소 ["+std::to_string(world.bag[Air])+"]    2 식량 ["+std::to_string(world.bag[Food])+"]    3 치료제 ["+std::to_string(world.bag[Medicine])+"]    4 배터리 ["+std::to_string(world.bag[Battery])+"]    Tab 가방    M 지도    H 도움말    Esc 일시 정지");
-    const char* prompt=world.prompt();
-    if(*prompt){rect(width*.5f-230,height-152.f,460,34,{.035f,.13f,.14f},.95f);text(width*.5f-212,height-130.f,prompt,{.68f,.96f,.81f},GLUT_BITMAP_HELVETICA_18);}
+    std::string prompt=world.prompt();
+    if(!prompt.empty()){rect(width*.5f-230,height-152.f,460,34,{.035f,.13f,.14f},.95f);text(width*.5f-212,height-130.f,prompt,{.68f,.96f,.81f},GLUT_BITMAP_HELVETICA_18);}
     if(world.messageTime>0){rect(240,100,width-480.f,33,{.03f,.10f,.12f},.92f);text(255,121,world.message,{.74f,.82f,.7f});}
     if(world.health<25||world.oxygen<20)text(36,406,"위험! 물자를 사용하거나 복귀하세요",{1,.45f,.3f});
     if(world.hurt>0)rect(0,0,static_cast<float>(width),static_cast<float>(height),{.6f,.1f,.05f},world.hurt*.4f);
     if(world.mode==Mode::Map)mapPanel(true);
-    if(world.mode==Mode::Inventory){float x=width*.5f-230,y=height*.5f-180;rect(x,y,460,360,{.025f,.075f,.09f},.98f);text(x+30,y+40,"탐사 가방",{.75f,.9f,.83f},GLUT_BITMAP_HELVETICA_18);
-        const char* items[]={"1 / 산소통          산소 +60","2 / 밀봉 식량      포만도 +60","3 / 치료제          내구도 +45","4 / 배터리 팩      배터리 +60","고철 / 중계기당 3개 필요","작살 / 마우스로 조준"};
-        for(int i=0;i<ItemCount;++i){text(x+30,y+84+i*35,items[i]);text(x+390,y+84+i*35,std::to_string(world.bag[i]),{.82f,.77f,.47f});}text(x+30,y+324,"1~4 사용 / Tab 닫기 / 게임 일시 정지 중");}
+    if(world.mode==Mode::Inventory)inventory();
     if(showHelp){float x=width*.5f-310,y=height*.5f-180;rect(x,y,620,360,{.025f,.075f,.09f},.98f);text(x+30,y+40,"심해 마을 생존 안내",{.75f,.9f,.83f},GLUT_BITMAP_HELVETICA_18);
-        const char* lines[]={"집 아래쪽 문으로 들어가면 지붕이 사라져 내부를 볼 수 있습니다.","E로 상자를 수색하세요. 지도의 노란 점은 남아 있는 물자입니다.","조명을 끄고 웅크려 숨으세요. 달리기와 공격은 소음을 냅니다.","마우스로 조준하세요. 왼쪽 클릭은 작살, Space는 근접 공격입니다.","각 구역의 주황색 중계기를 고철 3개로 수리하세요.","동서쪽 압력 통로로 왕복할 수 있습니다. 물자는 재생성되지 않습니다.","대피소에서 산소·배터리를 보충하세요. 식량과 치료제는 한정됩니다.","중계기 3곳을 복구한 뒤 대피소에서 E를 눌러 구조를 요청하세요.","H / 도움말 닫기. 도움말을 읽는 동안 게임은 멈춥니다."};
+        const char* lines[]={"집 아래쪽 문으로 들어가면 지붕이 사라져 내부를 볼 수 있습니다.","E로 선반·서랍·옷장·냉장고를 조사하세요. 빈 가구도 있습니다.","조명을 끄고 웅크려 숨으세요. 달리기와 공격은 소음을 냅니다.","마우스로 조준하세요. 왼쪽 클릭은 작살, Space는 근접 공격입니다.","각 구역의 주황색 중계기를 고철 3개로 수리하세요.","동서쪽 압력 통로로 왕복할 수 있습니다. 물자는 재생성되지 않습니다.","대피소에서 산소·배터리를 보충하세요. 식량과 치료제는 한정됩니다.","중계기 3곳을 복구한 뒤 대피소에서 E를 눌러 구조를 요청하세요.","H / 도움말 닫기. 도움말을 읽는 동안 게임은 멈춥니다."};
         for(int i=0;i<9;++i)text(x+30,y+80+i*28,lines[i]);}
     if(world.mode==Mode::Title||world.mode==Mode::Paused||world.mode==Mode::Dead||world.mode==Mode::Won) {
         rect(0,0,static_cast<float>(width),static_cast<float>(height),{.005f,.025f,.04f},.58f);float x=width*.5f-310,y=height*.5f-150;
@@ -343,7 +431,7 @@ void idle() {
         if(focused)world.update(dt,v,(GetAsyncKeyState(VK_SHIFT)&0x8000)!=0);else {std::fill(held,held+256,false);std::fill(arrows,arrows+4,false);if(world.mode==Mode::Playing)world.mode=Mode::Paused;}
     }
     float targetX=world.player.x,targetZ=world.player.z;
-    if(capture){targetX=18;targetZ=21;}
+    if(capture){targetX=cameraX;targetZ=cameraZ;}
     cameraX+=(targetX-cameraX)*std::min(1.f,dt*6);cameraZ+=(targetZ-cameraZ)*std::min(1.f,dt*6);
     // Resolve the cached cursor after both player and camera movement, even when the mouse is still.
     if(!capture)refreshAim();
@@ -376,7 +464,7 @@ void refreshAim() {
     float sum=-(sy+.7f*.8164966f)/.4082483f,diff=sx/.7071068f;
     world.aimAt({cameraX+(sum+diff)*.5f,cameraZ+(sum-diff)*.5f});
 }
-void aim(int x,int y){mouseX=x;mouseY=y;mouseKnown=true;}
+void aim(int x,int y){if(capture)return;mouseX=x;mouseY=y;mouseKnown=true;}
 void mouse(int button,int state,int x,int y){aim(x,y);refreshAim();if(button==GLUT_LEFT_BUTTON&&state==GLUT_DOWN&&!showHelp)world.attack(true);}
 void wheel(int,int dir,int,int){zoom=std::max(9.f,std::min(26.f,zoom-dir));}
 void reshape(int w,int h){width=std::max(640,w);height=std::max(480,h);glViewport(0,0,w,h);}
@@ -389,15 +477,18 @@ void makeTexture() {
 int RunSurvivalGame(int argc,char** argv) {
     if(argc>1&&std::string(argv[1])=="--smoke-test")return abyss::RunTests();
     std::string option=argc>1?argv[1]:"";
-    capture=option=="--capture-gameplay"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title";
+    bool tooltipCapture=option.size()==19&&option.compare(0,18,"--capture-tooltip-")==0&&option[18]>='0'&&option[18]<='5';
+    capture=option=="--capture-gameplay"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||tooltipCapture;
     captureDistrict=argc>1&&std::string(argv[1])=="--capture-stage-two"?1:0;
     world.reset();if(capture){world.mode=Mode::Playing;world.district=captureDistrict;world.player={18,21};cameraX=18;cameraZ=21;zoom=19;}
-    if(argc>1&&std::string(argv[1])=="--capture-interior"){world.player={12.5f,13};cameraX=12.5f;cameraZ=13;zoom=12;}
+    if(option=="--capture-interior"||option=="--capture-search"){world.player={12.5f,13};cameraX=12.5f;cameraZ=12;zoom=7;
+        if(option=="--capture-search"){world.player=world.districts[0].furniture[1].access;world.interact();}}
     if(option=="--capture-melee"||option=="--capture-harpoon"){
         world.facing={1,0};world.attack(option=="--capture-harpoon");world.attackFx=world.attackDuration*.55f;zoom=11;
     }
     if(option=="--capture-help")showHelp=true;
     if(option=="--capture-inventory")world.mode=Mode::Inventory;
+    if(tooltipCapture){world.mode=Mode::Inventory;mouseKnown=true;mouseX=width/2-190;mouseY=height/2-230+80+(option[18]-'0')*49+20;}
     if(option=="--capture-title")world.mode=Mode::Title;
     glutInit(&argc,argv);glutInitDisplayMode(GLUT_RGBA|GLUT_DOUBLE|GLUT_DEPTH|GLUT_MULTISAMPLE);glutInitWindowSize(width,height);glutInitWindowPosition(80,50);glutCreateWindow("Nereid - The Drowned Colony");
     glutSetOption(GLUT_ACTION_ON_WINDOW_CLOSE,GLUT_ACTION_GLUTMAINLOOP_RETURNS);glewInit();glEnable(GL_MULTISAMPLE);makeTexture();

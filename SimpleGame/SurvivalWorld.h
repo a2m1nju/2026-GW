@@ -9,6 +9,20 @@ struct Vec { float x, z; };
 struct Box { float x, z, w, d, h; int kind; };
 struct Building { float x, z, w, d, h; const char* name; int style; };
 enum Item { Air, Food, Medicine, Battery, Scrap, Harpoon, ItemCount };
+struct ItemInfo { const char* name; const char* description; const char* usage; };
+const ItemInfo& itemInfo(Item item);
+enum class FurnitureKind { Shelf, Drawers, Wardrobe, Fridge, Bed, Table, Chair, Rug };
+struct Loot { Item item; int count; };
+struct Furniture {
+    Box bounds;
+    FurnitureKind kind;
+    Vec access;
+    int building;
+    std::vector<Loot> contents;
+    bool searched = false;
+    bool searchable() const;
+    const char* name() const;
+};
 struct Cache { Vec p; Item item; int count; bool taken = false; };
 struct Creature { Vec p, home, target; float health = 75, memory = 0, bite = 0; int kind = 0; };
 struct District {
@@ -17,6 +31,7 @@ struct District {
     std::vector<Building> buildings;
     std::vector<Box> walls;
     std::vector<Cache> caches;
+    std::vector<Furniture> furniture;
     std::vector<Creature> creatures;
     Vec relay;
     bool repaired = false;
@@ -48,7 +63,8 @@ struct World {
     void consume(Item item);
     void say(const std::string& text);
     int repairedCount() const;
-    const char* prompt() const;
+    std::string prompt() const;
+    int nearbyFurniture() const;
     std::string snapshot() const;
 };
 float distance(Vec a, Vec b);

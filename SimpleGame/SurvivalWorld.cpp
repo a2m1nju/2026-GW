@@ -20,10 +20,41 @@ void building(District& d, float x, float z, float w, float depth, float h, cons
     d.walls.push_back({x+w-.22f,z,.22f,depth,h,0});
     d.walls.push_back({x,z+depth-.22f,w*.5f-.9f,.22f,h,0});
     d.walls.push_back({x+w*.5f+.9f,z+depth-.22f,w*.5f-.9f,.22f,h,0});
-    // Interior shelves / counters are also solid.
-    d.walls.push_back({x+.6f,z+.6f,w-1.2f,.6f,1.1f,1});
-    d.walls.push_back({x+.7f,z+depth*.5f,1.4f,1, .8f,2});
 }
+void furnish(District& d,int house,int area) {
+    const auto& b=d.buildings[house];float x=b.x,z=b.z,w=b.w,depth=b.d;
+    auto add=[&](FurnitureKind kind,Box bounds,Vec access,std::vector<Loot> loot) {
+        d.furniture.push_back({bounds,kind,access,house,loot,false});
+        if(kind!=FurnitureKind::Rug)d.walls.push_back(bounds);
+    };
+    // Furnishings share their dimensions with collision. Access points are on the room side.
+    add(FurnitureKind::Shelf,{x+.5f,z+.5f,1.8f,.7f,1.9f,1},{x+1.5f,z+2},
+        house==0?std::vector<Loot>{{Air,1}}:(house==3?std::vector<Loot>{{Scrap,3},{Battery,1}}:std::vector<Loot>{}));
+    add(FurnitureKind::Fridge,{x+w-1.5f,z+.5f,1,.9f,1.8f,1},{x+w-1,z+2},
+        house==0||house==2?std::vector<Loot>{{Food,house==2?2:1}}:std::vector<Loot>{});
+    add(FurnitureKind::Wardrobe,{x+.5f,z+2.6f,1.3f,.85f,2.1f,1},{x+1,z+4},
+        house==4?std::vector<Loot>{{Harpoon,6}}:(house==2&&area==1?std::vector<Loot>{{Air,1}}:std::vector<Loot>{}));
+    add(FurnitureKind::Drawers,{x+w-1.5f,z+2.6f,1,.8f,.95f,1},{x+w-1,z+4},
+        house==1?std::vector<Loot>{{Medicine,1}}:(house==2?std::vector<Loot>{{Scrap,1}}:std::vector<Loot>{}));
+    add(FurnitureKind::Bed,{x+.5f,z+depth-2.2f,1.5f,1.6f,.6f,2},{},{});
+    add(FurnitureKind::Table,{x+w-2.6f,z+depth-2.4f,1.5f,.9f,.8f,2},{},{});
+    add(FurnitureKind::Chair,{x+w-1.8f,z+depth-1.2f,.5f,.5f,.9f,2},{},{});
+    add(FurnitureKind::Rug,{x+2,z+2.3f,w-4,2.8f,.02f,2},{},{});
+}
+}
+const ItemInfo& itemInfo(Item item) {
+    static const ItemInfo info[]={
+        {"산소통","산소를 60 회복합니다. 고갈 전에 사용하세요.","1 키로 사용 / 산소가 가득 차면 보존"},
+        {"밀봉 식량","포만도를 60 회복해 굶주림을 막습니다.","2 키로 사용 / 포만도가 가득 차면 보존"},
+        {"치료제","잠수복 내구도를 45 회복합니다.","3 키로 사용 / 내구도가 가득 차면 보존"},
+        {"배터리 팩","조명에 필요한 배터리를 60 충전합니다.","4 키로 사용 / 배터리가 가득 차면 보존"},
+        {"고철","신호 중계기 수리에 쓰는 재료입니다.","중계기 근처에서 E / 수리당 3개 소모"},
+        {"작살","원거리 무기의 탄약입니다. 명중 피해 85.","마우스 왼쪽 클릭 / 발사당 1개 소모"}};
+    return info[static_cast<int>(item)];
+}
+bool Furniture::searchable() const {return kind==FurnitureKind::Shelf||kind==FurnitureKind::Drawers||kind==FurnitureKind::Wardrobe||kind==FurnitureKind::Fridge;}
+const char* Furniture::name() const {
+    switch(kind){case FurnitureKind::Shelf:return "선반";case FurnitureKind::Drawers:return "서랍장";case FurnitureKind::Wardrobe:return "옷장";case FurnitureKind::Fridge:return "냉장고";default:return "가구";}
 }
 float distance(Vec a, Vec b) { return std::hypot(a.x-b.x,a.z-b.z); }
 void World::say(const std::string& s) { message=s; messageTime=4; }
@@ -39,10 +70,9 @@ void World::reset() {
         building(d,10,27,7,8,3.1f,"주택",i);
         building(d,23,27,7,7,3.7f,i==2?"제어실":"환승역",i);
         building(d,33,7,6,8,4.7f,"기록 보관소",i);
-        // Supplies in interiors encourage entering through doors instead of collecting from the street.
-        d.caches={{{12.5f,13},Air,1},{{26.5f,13},Medicine,1},{{13.5f,31},Food,2},
-                  {{26,31},Scrap,3},{{35.5f,12},Harpoon,6},{{18.5f,23},Scrap,2},
-                  {{31.5f,18},Battery,1},{{8,23},Air,1},{{36,33},Food,1}};
+        for(int house=0;house<static_cast<int>(d.buildings.size());++house)furnish(d,house,i);
+        // Only outdoor salvage is loose; indoor items live in furniture, including empty containers.
+        d.caches={{{18.5f,23},Scrap,2},{{31.5f,18},Battery,1},{{8,23},Air,1},{{36,33},Food,1}};
         for(int j=0;j<5+i*2;++j) {
             Vec p{19.f+static_cast<float>((j*7)%19),18.f+static_cast<float>((j*5)%7)};
             d.creatures.push_back({p,p,p,75.f+20*(j%2),0,0,j%2});
@@ -67,13 +97,21 @@ bool World::visible(Vec a, Vec b) const {
     return true;
 }
 int World::repairedCount() const {int n=0;for(const auto& d:districts)if(d.repaired)++n;return n;}
-const char* World::prompt() const {
+int World::nearbyFurniture() const {
+    int found=-1;float nearest=1.65f;const auto& all=districts[district].furniture;
+    for(size_t i=0;i<all.size();++i){const auto& f=all[i];float dist=distance(player,f.access);
+        if(f.searchable()&&dist<nearest&&visible(player,f.access)){found=static_cast<int>(i);nearest=dist;}}
+    return found;
+}
+std::string World::prompt() const {
     if(district==0&&distance(player,SHELTER)<2)return repairedCount()==3?"E / 구조 신호 보내기":"E / 대피소: 산소·배터리 보충";
     if(district>0&&distance(player,WEST)<2)return "E / 이전 구역으로 이동";
     if(district<2&&distance(player,EAST)<2)return "E / 다음 구역으로 이동";
     const auto& d=districts[district];
     if(distance(player,d.relay)<2)return d.repaired?"중계기 가동 중":"E / 중계기 수리 [고철 3개]";
-    for(const auto& c:d.caches)if(!c.taken&&distance(player,c.p)<1.7f&&visible(player,c.p))return "E / 물자 수색";
+    int nearby=nearbyFurniture();
+    if(nearby>=0){const auto& f=d.furniture[nearby];return std::string(f.searched?"조사 완료 / ":"E / 조사하기: ")+f.name();}
+    for(const auto& c:d.caches)if(!c.taken&&distance(player,c.p)<1.7f&&visible(player,c.p))return std::string("E / 줍기: ")+itemInfo(c.item).name;
     return "";
 }
 void World::interact() {
@@ -87,14 +125,22 @@ void World::interact() {
     auto& d=districts[district];
     if(distance(player,d.relay)<2) {
         if(d.repaired){say("이미 가동 중인 중계기입니다.");return;}
-        if(bag[Scrap]<3){say("고철 3개가 필요합니다. 집과 보급 상자를 수색하세요.");return;}
+        if(bag[Scrap]<3){say("고철 3개가 필요합니다. 실내 수납 가구와 거리의 잔해를 조사하세요.");return;}
         bag[Scrap]-=3;d.repaired=true;say("중계기 복구 완료. 3곳을 모두 수리하고 대피소에서 구조를 요청하세요.");return;
     }
-    const char* names[]={"산소통","식량","치료제","배터리","고철","작살"};
-    for(auto& c:d.caches)if(!c.taken&&distance(player,c.p)<1.7f&&visible(player,c.p)) {
-        bag[c.item]+=c.count;c.taken=true;noise=2;say(std::string("획득: ")+std::to_string(c.count)+" x "+names[c.item]);return;
+    int nearby=nearbyFurniture();
+    if(nearby>=0){auto& f=d.furniture[nearby];
+        if(f.searched){say(std::string(f.name())+": 이미 조사한 곳입니다.");return;}
+        f.searched=true;noise=2;
+        if(f.contents.empty()){say(std::string(f.name())+": 쓸 만한 물자가 없습니다.");return;}
+        std::string result=std::string(f.name())+"에서 발견: ";
+        for(const auto& loot:f.contents){bag[loot.item]+=loot.count;result+=std::string(itemInfo(loot.item).name)+" "+std::to_string(loot.count)+"개  ";}
+        f.contents.clear();say(result);return;
     }
-    say("상호작용할 대상이 없습니다. 상자·중계기·압력 통로에 접근하세요.");
+    for(auto& c:d.caches)if(!c.taken&&distance(player,c.p)<1.7f&&visible(player,c.p)) {
+        bag[c.item]+=c.count;c.taken=true;noise=2;say(std::string("획득: ")+itemInfo(c.item).name+" "+std::to_string(c.count)+"개");return;
+    }
+    say("상호작용할 대상이 없습니다. 수납 가구·물자·중계기에 접근하세요.");
 }
 void World::consume(Item item) {
     if(mode!=Mode::Playing&&mode!=Mode::Inventory)return;
@@ -189,7 +235,7 @@ int RunTests() {
     w.player={34,30};w.bag[Scrap]=2;w.interact();check(!w.districts[0].repaired,"repair cost enforced");
     w.bag[Scrap]=9;w.interact();check(w.districts[0].repaired&&w.bag[Scrap]==6,"relay repair");
     w.player={40.4f,21};w.interact();check(w.district==1&&!w.blocked(1,w.player),"forward district travel");
-    w.player={1.6f,21};w.interact();check(w.district==0&&w.districts[0].caches[7].taken,"return preserves loot");
+    w.player={1.6f,21};w.interact();check(w.district==0&&w.districts[0].caches[2].taken,"return preserves loot");
     w.player={6,21};w.oxygen=5;w.interact();check(w.oxygen==100&&w.mode==Mode::Playing,"shelter refill and rescue gate");
     w.mode=Mode::Paused;w.update(.05f,{1,0},false);check(w.oxygen==100&&w.player.x==6,"pause freezes simulation");
     w.mode=Mode::Playing;w.player={19,21};w.facing={1,0};w.districts[0].creatures.clear();
@@ -223,6 +269,20 @@ int RunTests() {
     w.cooldown=0;w.attackFx=0;w.bag[Harpoon]=0;w.attack(true);
     check(w.attackFx==0,"empty weapon does not animate a false shot");
     w.stamina=0;w.attack(false);check(w.attackFx==0,"exhaustion does not animate a false melee attack");
+    w.reset();w.mode=Mode::Playing;
+    w.player=w.districts[0].furniture[0].access;w.interact();
+    check(w.bag[Air]==3&&w.districts[0].furniture[0].searched&&w.districts[0].furniture[0].contents.empty(),"shelf transfers its supplies once");
+    w.interact();check(w.bag[Air]==3,"searched furniture cannot duplicate loot");
+    w.player=w.districts[0].furniture[2].access;auto beforeEmpty=w.bag;w.interact();
+    check(w.bag==beforeEmpty&&w.districts[0].furniture[2].searched,"empty wardrobe is searchable without rewards");
+    w.player={40.4f,21};w.interact();w.player={1.6f,21};w.interact();
+    check(w.district==0&&w.districts[0].furniture[0].searched&&w.districts[0].furniture[2].searched,"furniture search state survives district travel");
+    w.player={8,10};check(w.nearbyFurniture()==-1,"cannot search furniture through exterior wall");
+    w.player=w.districts[0].furniture[1].access;w.interact();check(w.bag[Food]==3,"fridge yields food");
+    w.player=w.districts[0].furniture[11].access;w.interact();check(w.bag[Medicine]==2,"medical drawers yield medicine");
+    w.player=w.districts[0].furniture[24].access;int scrapBefore=w.bag[Scrap],batteryBefore=w.bag[Battery];w.interact();
+    check(w.bag[Scrap]==scrapBefore+3&&w.bag[Battery]==batteryBefore+1,"container transfers multiple item types");
+    w.reset();check(!w.districts[0].furniture[0].searched&&w.districts[0].furniture[0].contents.size()==1,"new game restores furniture contents");
     // Flood-fill the actual collision map: every supply, relay and exit must be reachable on foot.
     for(int area=0;area<3;++area) {
         bool visited[84][84]={};std::queue<std::pair<int,int>> queue;
@@ -236,7 +296,14 @@ int RunTests() {
         auto reachable=[&](Vec p){int x=static_cast<int>(p.x*2),z=static_cast<int>(p.z*2);return visited[x][z];};
         bool ok=reachable(w.districts[area].relay)&&reachable({1.5f,21})&&reachable({40.5f,21});
         for(const auto& c:w.districts[area].caches)ok=ok&&reachable(c.p);
+        int scrap=0,empty=0;
+        for(const auto& f:w.districts[area].furniture)if(f.searchable()){
+            if(!reachable(f.access))std::cout<<"Unreachable furniture: district="<<area<<" house="<<f.building<<" kind="<<static_cast<int>(f.kind)<<" access="<<f.access.x<<","<<f.access.z<<"\n";
+            ok=ok&&reachable(f.access);if(f.contents.empty())++empty;
+            for(const auto& loot:f.contents)if(loot.item==Scrap)scrap+=loot.count;
+        }
         check(ok,(std::string("all supplies and exits reachable / district ")+std::to_string(area+1)).c_str());
+        check(scrap>=3&&empty>0,(std::string("repair loot and empty containers / district ")+std::to_string(area+1)).c_str());
     }
     return failures?1:0;
 }
