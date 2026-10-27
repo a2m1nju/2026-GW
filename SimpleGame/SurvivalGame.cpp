@@ -1,4 +1,4 @@
-#include "stdafx.h"
+﻿#include "stdafx.h"
 #include "SurvivalWorld.h"
 #include "Dependencies/glew.h"
 #include "Dependencies/freeglut.h"
@@ -26,6 +26,7 @@ bool mouseKnown=false;
 HWND gameWindow=nullptr;
 void refreshAim();
 GLuint stone=0;
+GLuint groundLists[3]={};
 HFONT koreanFonts[2]={};
 std::map<unsigned int,GLuint> glyphs;
 // GLUT's built-in bitmap fonts cannot render Hangul. Cache Windows Unicode glyphs instead.
@@ -44,6 +45,7 @@ void drawUnicode(const std::string& utf8,bool large=false) {
     SelectObject(dc,old);
 }
 void releaseGraphics() {
+    for(auto& list:groundLists){if(list)glDeleteLists(list,1);list=0;}
     for(const auto& glyph:glyphs)glDeleteLists(glyph.second,1);glyphs.clear();
     for(auto& font:koreanFonts){if(font)DeleteObject(font);font=nullptr;}
 }
@@ -118,6 +120,20 @@ void itemModel(Item item,float x,float y,float z,float scale=1) {
 void drawFurniture(const Furniture& f) {
     const auto& b=f.bounds;float x=b.x,y=.15f,z=b.z,w=b.w,h=b.h,d=b.d;
     Color wood{.35f,.29f,.2f},metal{.31f,.4f,.39f};
+    if(f.kind==FurnitureKind::Sofa||f.kind==FurnitureKind::Pew){
+        box(x,y,z,w,.35f,d,{.16f,.28f,.28f});box(x,y+.35f,z,w,.65f,.2f,wood);
+        for(int j=0;j<2;++j)box(x+.08f+j*w*.5f,y+.35f,z+.25f,w*.5f-.13f,.15f,d-.35f,{.26f,.43f,.4f});
+        box(x,y,z,.12f,.7f,d,wood);box(x+w-.12f,y,z,.12f,.7f,d,wood);return;}
+    if(f.kind==FurnitureKind::Sink||f.kind==FurnitureKind::Stove){
+        box(x,y,z,w,.8f,d,metal);box(x-.03f,y+.8f,z-.03f,w+.06f,.1f,d+.06f,{.65f,.7f,.64f});
+        if(f.kind==FurnitureKind::Sink){ellipsoid(x+w*.5f,y+.91f,z+d*.5f,w*.35f,.025f,d*.32f,{.08f,.19f,.21f});rod(x+w*.6f,y+.9f,z+.12f,x+w*.6f,y+1.2f,z+.12f,.03f,wood);rod(x+w*.6f,y+1.2f,z+.12f,x+w*.6f,y+1.2f,z+.38f,.03f,metal);}
+        else{for(int j=0;j<4;++j)ellipsoid(x+w*(.28f+(j%2)*.43f),y+.92f,z+d*(.28f+(j/2)*.43f),.19f,.018f,.19f,{.07f,.12f,.13f});box(x+.15f,y+.14f,z+d+.01f,w-.3f,.45f,.025f,{.04f,.11f,.13f});}return;}
+    if(f.kind==FurnitureKind::Toilet){box(x+.1f,y,z,w-.2f,.8f,.25f,{.58f,.65f,.6f});ellipsoid(x+w*.5f,y+.3f,z+d*.6f,w*.38f,.3f,d*.38f,{.66f,.72f,.65f});ellipsoid(x+w*.5f,y+.58f,z+d*.6f,w*.28f,.025f,d*.27f,{.06f,.16f,.17f});return;}
+    if(f.kind==FurnitureKind::Bath){box(x,y,z,w,.4f,d,{.55f,.65f,.62f});box(x+.1f,y+.41f,z+.12f,w-.2f,.02f,d-.24f,{.05f,.23f,.25f});rod(x+.2f,y+.4f,z+.15f,x+.2f,y+.75f,z+.15f,.04f,metal);return;}
+    if(f.kind==FurnitureKind::Console){box(x,y,z,w,.8f,d,metal);box(x,y+.8f,z,w,.7f,.3f,{.12f,.22f,.24f});glDisable(GL_LIGHTING);box(x+.12f,y+.9f,z+.31f,w-.24f,.38f,.03f,{.1f,.56f,.53f});glEnable(GL_LIGHTING);for(int j=0;j<4;++j)box(x+.2f+j*.25f,y+.82f,z+.5f,.13f,.05f,.12f,{.69f,.47f,.19f});return;}
+    if(f.kind==FurnitureKind::Tank){rod(x+w*.5f,y,z+d*.5f,x+w*.5f,y+1.8f,z+d*.5f,std::min(w,d)*.42f,{.18f,.45f,.41f});rod(x+w*.5f,y+1.8f,z+d*.5f,x+w*.5f,y+2,z+d*.5f,.2f,metal);box(x,y+.4f,z,w,.12f,d,{.37f,.38f,.28f});return;}
+    if(f.kind==FurnitureKind::Workbench){box(x,y,z,w,.9f,d,wood);box(x-.08f,y+.9f,z-.08f,w+.16f,.12f,d+.16f,metal);rod(x+.2f,y+1.1f,z+.3f,x+w-.2f,y+1.1f,z+.6f,.05f,{.65f,.55f,.3f});box(x+.12f,y+1,z+.12f,.4f,.27f,.3f,{.12f,.23f,.24f});return;}
+    if(f.kind==FurnitureKind::MedicalBed){box(x,y+.3f,z,w,.15f,d,metal);box(x+.06f,y+.45f,z+.05f,w-.12f,.15f,d-.1f,{.65f,.73f,.66f});rod(x+w+.1f,y,z+.1f,x+w+.1f,y+1.8f,z+.1f,.025f,metal);box(x+w,y+1.4f,z,.22f,.3f,.12f,{.33f,.62f,.59f});for(int j=0;j<4;++j)rod(x+.1f+(j%2)*(w-.2f),y,z+.1f+(j/2)*(d-.2f),x+.1f+(j%2)*(w-.2f),y+.3f,z+.1f+(j/2)*(d-.2f),.04f,metal);return;}
     if(f.kind==FurnitureKind::Rug){box(x,.155f,z,w,.015f,d,{.23f,.35f,.34f});for(int i=0;i<5;++i)box(x+.1f,.173f,z+.2f+i*.5f,w-.2f,.01f,.045f,{.42f,.4f,.28f});return;}
     if(f.kind==FurnitureKind::Bed){box(x,y,z,w,.25f,d,wood);box(x+.06f,y+.25f,z+.05f,w-.12f,.18f,d-.1f,{.58f,.61f,.48f});box(x+.12f,y+.44f,z+.1f,w-.24f,.12f,.36f,{.73f,.72f,.57f});box(x+.05f,y+.44f,z+.65f,w-.1f,.05f,d-.7f,{.2f,.41f,.42f});box(x,y,z,w,.75f,.09f,wood);return;}
     if(f.kind==FurnitureKind::Table||f.kind==FurnitureKind::Chair){float top=f.kind==FurnitureKind::Table?.72f:.4f;
@@ -148,10 +164,18 @@ void drawFurniture(const Furniture& f) {
 void drawBuilding(const Building& b) {
     const float x=b.x,z=b.z,w=b.w,d=b.d,h=b.h;
     bool inside=world.player.x>x-.8f&&world.player.x<x+w+.8f&&world.player.z>z-.8f&&world.player.z<z+d+1;
-    Color wall=b.style==1?Color{.31f,.32f,.28f}:(b.style==2?Color{.23f,.29f,.3f}:Color{.32f,.38f,.36f});
+    const Color skins[]={{.31f,.36f,.33f},{.38f,.46f,.42f},{.35f,.3f,.23f},{.25f,.31f,.32f},{.24f,.39f,.39f},{.35f,.34f,.29f},{.26f,.3f,.27f}};
+    Color wall=skins[static_cast<int>(b.type)];
     box(x-.2f,-.02f,z-.2f,w+.4f,.14f,d+.4f,{.32f,.39f,.39f});
     // Tiled interiors remain visible when the player enters a house.
     for(int ix=0;ix<int(w);++ix)for(int iz=0;iz<int(d);++iz)box(x+ix,.12f,z+iz,.97f,.025f,.97f,(ix+iz)%2?Color{.2f,.29f,.29f}:Color{.27f,.34f,.32f});
+    if(inside){
+        const Color finishes[]={{.24f,.34f,.33f},{.33f,.37f,.29f},{.19f,.32f,.35f},{.36f,.36f,.29f},{.24f,.29f,.3f}};
+        for(const auto& room:b.rooms){const auto& r=room.bounds;box(r.x,.16f,r.z,r.w,.015f,r.d,finishes[room.finish]);
+            for(float zz=r.z+.5f;zz<r.z+r.d;zz+=1)box(r.x,.18f,zz,r.w,.012f,.025f,{.13f,.24f,.25f});
+            label(r.x+.5f,.22f,r.z+r.d*.45f,room.name,{.72f,.83f,.72f});}
+        for(const auto& p:b.partitions){box(p.x,.17f,p.z,p.w,.65f,p.d,wall);box(p.x,.82f,p.z,p.w,.05f,p.d,{.43f,.52f,.48f});}
+    }
     box(x,0,z,w,h,.22f,wall);box(x,0,z,.22f,h,d,wall);
     float front=inside?.55f:h;
     box(x+w-.22f,0,z,.22f,front,d,wall);
@@ -177,11 +201,25 @@ void drawBuilding(const Building& b) {
         for(int i=0;i<7;++i)box(x+1.1f+i*.22f,h+.92f,z+1.1f,.09f,.025f,1.1f,{.1f,.17f,.18f});
         rod(x+w-1.2f,h+.2f,z+1.4f,x+w-1.2f,h+1.35f,z+1.4f,.35f,{.32f,.26f,.18f});
         box(x+.3f,h-.65f,z+d+.08f,w-.6f,.48f,.18f,{.04f,.14f,.16f});
-        label(x+.6f,h-.48f,z+d+.3f,b.name,{.5f,.83f,.77f});
+        if(zoom<28)label(x+.6f,h+2.f,z+d+.3f,b.name,{.5f,.83f,.77f});
         // Corroded courses and broken external piping.
         for(int j=0;j<5;++j)box(x+.1f,.3f+j*.55f,z+d+.03f,w*.27f,.025f,.025f,{.18f,.25f,.24f});
         rod(x+w+.17f,0,z+1,x+w+.17f,h-.4f,z+1,.085f,{.38f,.23f,.13f});
+        if(b.type==BuildingKind::Home||b.type==BuildingKind::Chapel){
+            color(b.type==BuildingKind::Home?Color{.14f,.23f,.25f}:Color{.22f,.25f,.24f});
+            glBegin(GL_QUADS);glNormal3f(-.4f,.9f,0);glVertex3f(x-.3f,h+.25f,z-.3f);glVertex3f(x+w*.5f,h+1.7f,z-.3f);glVertex3f(x+w*.5f,h+1.7f,z+d+.3f);glVertex3f(x-.3f,h+.25f,z+d+.3f);
+            glNormal3f(.4f,.9f,0);glVertex3f(x+w*.5f,h+1.7f,z-.3f);glVertex3f(x+w+.3f,h+.25f,z-.3f);glVertex3f(x+w+.3f,h+.25f,z+d+.3f);glVertex3f(x+w*.5f,h+1.7f,z+d+.3f);glEnd();
+            if(b.type==BuildingKind::Chapel){box(x+w*.5f-.8f,h,z+1,1.6f,3,1.6f,wall);rod(x+w*.5f,h+3,z+1.8f,x+w*.5f,h+4.6f,z+1.8f,.08f,{.42f,.52f,.44f});}}
+        if(b.type==BuildingKind::Workshop||b.type==BuildingKind::Utility){for(int j=0;j<3;++j)rod(x+2+j*2,h+.2f,z+2,x+2+j*2,h+2.3f,z+2,.6f,{.37f,.27f,.18f});}
+        if(b.type==BuildingKind::Lab){ellipsoid(x+w*.5f,h+.4f,z+d*.5f,2.2f,1.4f,2.2f,{.2f,.46f,.48f});for(int j=0;j<3;++j)box(x+1,h+.3f,z+d-2-j*.7f,3,.08f,.5f,{.09f,.21f,.29f});}
+        if(b.type==BuildingKind::Market){box(x-.3f,2.7f,z+d,w+.6f,.15f,1.8f,{.4f,.31f,.18f});for(int j=0;j<int(w);++j)box(x+j,2.86f,z+d,.38f,.02f,1.8f,{.5f,.44f,.28f});}
+        if(b.type==BuildingKind::Clinic){glDisable(GL_LIGHTING);box(x+w-.9f,2,z+d+.1f,.18f,1,.04f,{.24f,.8f,.66f});box(x+w-1.25f,2.4f,z+d+.1f,.88f,.18f,.04f,{.24f,.8f,.66f});glEnable(GL_LIGHTING);}
+        // Corrosion seams, flood marks, boarded windows, pressure ribs and failing warning lights.
+        for(int j=0;j<int(w);j+=2){box(x+j,.55f,z+d+.05f,1.5f,.14f,.025f,{.12f,.26f,.22f});rod(x+j,0,z+d+.12f,x+j,h,z+d+.12f,.045f,{.26f,.3f,.27f});}
+        for(int j=0;j<3;++j){float zz=z+1+j*2;rod(x+w+.08f,.9f,zz,x+w+.1f,2.2f,zz+1,.07f,{.36f,.25f,.15f});}
+        glow(x+w*.5f,.2f,z+d+1,2,{.8f,.34f,.12f});
     }
+    for(int j=0;j<4;++j){float xx=x+.7f+j*(w-1.4f)/4;rod(xx,0,z+d+.18f,xx+.2f,.8f+(j%2)*.5f,z+d+.28f,.05f,{.1f,.29f,.22f});ellipsoid(xx,.14f,z+d+.2f,.18f,.12f,.15f,{.27f,.44f,.36f});}
     // Dangling kelp on the back wall and corners.
     for(int j=0;j<6;++j) {
         float xx=x+.2f+j*w/6;
@@ -264,42 +302,55 @@ void monster(const Creature& c,int index) {
     if(c.memory>0)label(x,2.2f,z,"!",{1,.4f,.23f});
 }
 void ground() {
-    box(-5,-.65f,-5,52,.5f,52,{.09f,.18f,.21f});
-    for(int x=0;x<42;++x)for(int z=0;z<42;++z) {
-        float grain=static_cast<float>((x*37+z*13)%17)*.0018f;
-        bool road=(z>=18&&z<=24)||(x>=18&&x<=21);
-        Color c=road?Color{.12f+grain,.20f+grain,.22f+grain}:Color{.23f+grain,.31f+grain,.3f+grain};
-        box(static_cast<float>(x),-.1f,static_cast<float>(z),.98f,.1f,.98f,c);
+    int area=world.district;
+    if(groundLists[area]){glCallList(groundLists[area]);return;}
+    groundLists[area]=glGenLists(1);glNewList(groundLists[area],GL_COMPILE_AND_EXECUTE);
+    box(-6,-.65f,-6,WORLD_SIZE+12,.5f,WORLD_SIZE+12,{.065f,.14f,.17f});
+    for(int x=0;x<WORLD_SIZE;x+=2)for(int z=0;z<WORLD_SIZE;z+=2){
+        float grain=((x*37+z*13)%17)*.0018f;
+        bool road=(z>=18&&z<=24)||(z>=46&&z<=52)||(x>=40&&x<=44);
+        box(static_cast<float>(x),-.1f,static_cast<float>(z),1.98f,.1f,1.98f,road?Color{.10f+grain,.18f+grain,.20f+grain}:Color{.22f+grain,.29f+grain,.28f+grain});
     }
-    for(int x=1;x<41;x+=3)box(static_cast<float>(x),.012f,21,1.35f,.012f,.08f,{.5f,.49f,.34f});
-    for(int x=0;x<42;++x){box(static_cast<float>(x),0,17.7f,.96f,.13f,.23f,{.39f,.43f,.4f});box(static_cast<float>(x),0,25,.96f,.13f,.23f,{.39f,.43f,.4f});}
-    for(int z=18;z<25;++z){box(17,.025f,z+.1f,1.25f,.012f,.4f,{.46f,.5f,.44f});}
-    // Scattered brick, metal and silty cracks, deterministic rather than flickering noise.
-    for(int i=0;i<150;++i){float x=static_cast<float>((i*173)%410)/10+.5f,z=static_cast<float>((i*97)%410)/10+.5f;if(world.blocked(world.district,{x,z},.2f))continue;
-        box(x,.025f,z,.12f+(i%3)*.08f,.06f,.17f,{.18f,.25f,.24f});
-        if(i%4==0)rod(x,.04f,z,x+.4f,.045f,z+.6f,.012f,{.07f,.13f,.14f});
+    for(int lane=0;lane<2;++lane){float zz=lane?49.f:21.f;
+        for(int x=1;x<WORLD_SIZE-1;x+=3)box(static_cast<float>(x),.012f,zz,1.35f,.012f,.08f,{.51f,.48f,.31f});
+        for(int x=0;x<WORLD_SIZE;++x){box(static_cast<float>(x),0,zz-3.3f,.96f,.13f,.23f,{.35f,.4f,.37f});box(static_cast<float>(x),0,zz+4,.96f,.13f,.23f,{.35f,.4f,.37f});}
+        for(int j=0;j<7;++j)box(39,.025f,zz-3+j,1.5f,.012f,.4f,{.45f,.48f,.42f});
     }
-    // Edge ruins frame a bounded district; pressure locks are its only connections.
-    for(int i=0;i<14;++i){float x=static_cast<float>(i*3);box(x,0,.1f,2.7f,.6f+(i%3)*.4f,.5f,{.17f,.25f,.25f});box(x,0,41.3f,2.7f,.5f,.5f,{.17f,.25f,.25f});}
-    for(int i=0;i<14;++i){float z=static_cast<float>(i*3);if(z>=18&&z<=24)continue;box(.1f,0,z,.5f,.8f,2.7f,{.17f,.25f,.25f});box(41.3f,0,z,.5f,.8f,2.7f,{.17f,.25f,.25f});}
+    for(int i=0;i<320;++i){float x=((i*173)%820)/10.f+.5f,z=((i*97)%820)/10.f+.5f;if(world.blocked(area,{x,z},.2f))continue;
+        box(x,.025f,z,.15f+(i%3)*.1f,.09f,.22f,{.16f,.23f,.22f});
+        if(i%4==0)rod(x,.04f,z,x+.7f,.045f,z+.6f,.016f,{.06f,.12f,.13f});
+    }
+    for(int i=0;i<WORLD_SIZE/3;++i){float v=i*3.f;
+        box(v,0,.1f,2.7f,.7f+(i%3)*.4f,.5f,{.17f,.25f,.25f});box(v,0,WORLD_SIZE-.7f,2.7f,.6f,.5f,{.17f,.25f,.25f});
+        if(v>=18&&v<=24)continue;box(.1f,0,v,.5f,1.1f,2.7f,{.17f,.25f,.25f});box(WORLD_SIZE-.7f,0,v,.5f,1,2.7f,{.17f,.25f,.25f});}
+    glEndList();
 }
 void decor() {
-    for(int i=0;i<9;++i)lamp(4+i*4.1f,i%2?17.f:26.f,i%3==0);
-    for(int i=0;i<35;++i){float x=2.f+(i*11)%38,z=2.f+(i*17)%38;if(z>17&&z<26)continue;
-        for(int j=0;j<3;++j){float h=.4f+(i%4)*.18f;rod(x+j*.12f,0,z,x+j*.12f+std::sin(ambientTime+i)*.12f,h,z+.12f,.035f,{.1f,.26f,.22f});}
-        if(i%4==0){ellipsoid(x,.22f,z,.25f,.19f,.3f,{.22f,.44f,.4f});glow(x,.05f,z,.7f,{.16f,.6f,.53f});}
+    for(int i=0;i<12;++i){lamp(5+i*6.5f,17.f,i%3==0);lamp(5+i*6.5f,53.f,i%3==1);}
+    for(int i=0;i<90;++i){float x=2.f+(i*11)%80,z=2.f+(i*17)%80;
+        if(world.blocked(world.district,{x,z},.5f)||(z>17&&z<26))continue;
+        for(int j=0;j<4;++j){float h=.5f+(i%4)*.25f;rod(x+j*.15f,0,z,x+j*.15f+std::sin(ambientTime+i)*.15f,h,z+.12f,.045f,{.08f,.27f,.2f});}
+        if(i%4==0){ellipsoid(x,.25f,z,.35f,.22f,.4f,{.26f,.43f,.36f});glow(x,.05f,z,1,{.16f,.6f,.53f});}
     }
-    // A sunken delivery vehicle and abandoned market / industrial equipment.
-    box(30,.25f,23,3.4f,.65f,1.4f,{.29f,.34f,.31f});box(30.4f,.9f,23.1f,1.4f,.7f,1.2f,{.21f,.29f,.29f});box(30.45f,1.15f,24.32f,1.25f,.35f,.04f,{.035f,.12f,.15f});
-    for(int i=0;i<4;++i)ellipsoid(30.5f+(i%2)*2.3f,.3f,23+(i/2)*1.4f,.3f,.3f,.14f,{.065f,.11f,.12f});
-    if(world.district==1)for(int i=0;i<3;++i){float x=23+i*4.f;box(x,.1f,3,2.7f,.9f,1.5f,{.29f,.22f,.16f});for(int j=0;j<2;++j)rod(x+j*2.5f,0,3,x+j*2.5f,2.3f,3,.045f,{.3f,.31f,.24f});box(x-.2f,2.3f,2.8f,3.1f,.12f,2,{.36f,.3f,.2f});}
-    if(world.district==2)for(int i=0;i<4;++i){float x=5+i*1.8f;rod(x,0,4,x,3.7f,4,.68f,{.25f,.32f,.3f});rod(x,3.5f,4,x+1.8f,3.5f,4,.14f,{.4f,.25f,.15f});}
+    // Broken transmission lines and the remains of a submerged skyline beyond the seawall.
+    for(int i=0;i<10;++i){float x=4+i*8.f,h=6.f+(i%4)*3;
+        box(x,0,-7,5,h,4,{.07f,.14f,.17f});for(int j=1;j<int(h);j+=2)box(x+.5f,static_cast<float>(j),-2.95f,3.5f,.5f,.03f,{.08f,.24f,.28f});}
+    for(int i=0;i<8;++i){float x=12+i*8.f;rod(x,0,25.7f,x,4.5f,25.7f,.08f,{.17f,.24f,.24f});
+        for(int k=0;k<8;++k)rod(x+k,4.5f-std::sin(k*PI/8)*.7f,25.7f,x+k+1,4.5f-std::sin((k+1)*PI/8)*.7f,25.7f,.015f,{.08f,.14f,.15f});}
+    // Service pipes at the rear of the colony, with rusted collars and broken sections.
+    for(int i=0;i<10;++i)rod(4+i*7.5f,.65f,72.5f,10+i*7.5f,.65f,72.5f,.2f,{.36f,.25f,.14f});
     auto& d=world.districts[world.district];
+    for(const auto& p:d.props){
+        if(p.kind==4){box(p.x,0,p.z,p.w,p.h,p.d,{.32f,.27f,.17f});for(int j=0;j<3;++j)box(p.x, .2f+j*.3f,p.z+p.d+.01f,p.w,.06f,.02f,{.17f,.22f,.21f});}
+        if(p.kind==5){box(p.x,.25f,p.z,p.w,.65f,p.d,{.26f,.3f,.28f});box(p.x+.4f,.9f,p.z+.1f,1.5f,.7f,p.d-.2f,{.17f,.27f,.28f});box(p.x+.45f,1.15f,p.z+p.d+.01f,1.3f,.35f,.02f,{.025f,.09f,.12f});for(int j=0;j<4;++j)ellipsoid(p.x+.5f+(j%2)*(p.w-1),.3f,p.z+(j/2)*p.d,.32f,.32f,.15f,{.04f,.08f,.09f});}
+        if(p.kind==6){rod(p.x+p.w*.5f,0,p.z+p.d*.5f,p.x+p.w*.5f,p.h,p.z+p.d*.5f,p.w*.5f,{.28f,.38f,.34f});rod(p.x+p.w*.5f,p.h,p.z+p.d*.5f,p.x+p.w*.5f,p.h+.5f,p.z+p.d*.5f,.12f,{.4f,.28f,.16f});}
+        if(p.kind==7){for(float a=0;a<std::max(p.w,p.d);a+=.4f){float xx=p.x+(p.w>p.d?a:0),zz=p.z+(p.d>p.w?a:0);rod(xx,0,zz,xx,p.h,zz,.023f,{.27f,.34f,.31f});}rod(p.x,p.h*.7f,p.z,p.x+p.w,p.h*.7f,p.z+p.d,.035f,{.27f,.34f,.31f});}
+    }
     for(const auto& c:d.caches)if(!c.taken){itemModel(c.item,c.p.x,.05f,c.p.z);if(distance(c.p,world.player)<3)label(c.p.x-.3f,1.35f,c.p.z,itemInfo(c.item).name,{.7f,.86f,.66f});}
     int nearby=world.nearbyFurniture();if(nearby>=0){const auto& f=d.furniture[nearby];label(f.bounds.x,f.bounds.h+.45f,f.bounds.z+f.bounds.d,f.searched?"조사 완료":f.name(),{.7f,.86f,.66f});}
     Vec r=d.relay;box(r.x-.6f,0,r.z-.45f,1.2f,1.9f,.9f,{.19f,.26f,.25f});box(r.x-.45f,1,r.z+.46f,.9f,.6f,.025f,d.repaired?Color{.2f,.8f,.6f}:Color{.65f,.32f,.13f});rod(r.x,1.9f,r.z,r.x,5,r.z,.055f,{.4f,.47f,.43f});rod(r.x-1,4,r.z,r.x+1,4,r.z,.04f,{.35f,.44f,.43f});label(r.x-.7f,2.3f,r.z,d.repaired?"중계기 가동 중":"신호 중계기",{.7f,.8f,.68f});
     if(world.district==0){box(4,0,18,3.3f,1.9f,1.7f,{.23f,.36f,.36f});box(4.3f,.6f,19.73f,1.6f,.9f,.05f,{.13f,.6f,.56f});rod(6.6f,0,19,6.6f,2.5f,19,.22f,{.52f,.56f,.45f});label(4,2.3f,19,"오르페우스 / 대피소",{.6f,.93f,.8f});glow(6,.05f,21,2.6f,{.16f,.63f,.56f});}
-    for(int side=0;side<2;++side){if((side==0&&world.district==0)||(side==1&&world.district==2))continue;float x=side?40.4f:1.6f;box(x-.25f,0,18.6f,.5f,3.5f,.5f,{.29f,.38f,.37f});box(x-.25f,0,23,.5f,3.5f,.5f,{.29f,.38f,.37f});box(x-.3f,3.2f,18.6f,.6f,.3f,4.9f,{.25f,.37f,.35f});label(x,3.8f,21,side?"다음 구역 >":"< 이전 구역",{.4f,.9f,.85f});glow(x,.04f,21,1.8f,{.15f,.64f,.62f});}
+    for(int side=0;side<2;++side){if((side==0&&world.district==0)||(side==1&&world.district==2))continue;float x=side?WORLD_SIZE-1.6f:1.6f;box(x-.25f,0,18.6f,.5f,3.5f,.5f,{.29f,.38f,.37f});box(x-.25f,0,23,.5f,3.5f,.5f,{.29f,.38f,.37f});box(x-.3f,3.2f,18.6f,.6f,.3f,4.9f,{.25f,.37f,.35f});label(x,3.8f,21,side?"다음 구역 >":"< 이전 구역",{.4f,.9f,.85f});glow(x,.04f,21,1.8f,{.15f,.64f,.62f});}
 }
 void water() {
     glDisable(GL_LIGHTING);glDisable(GL_TEXTURE_2D);glDepthMask(GL_FALSE);
@@ -307,7 +358,7 @@ void water() {
     glBlendFunc(GL_SRC_ALPHA,GL_ONE);
     for(int i=0;i<6;++i){float x=4.f+i*7;glBegin(GL_QUADS);glColor4f(.12f,.4f,.5f,.015f);glVertex3f(x,0,4);glVertex3f(x+2,0,5);glColor4f(.2f,.5f,.6f,.065f);glVertex3f(x-4,15,5);glVertex3f(x-6,15,4);glEnd();}
     glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glPointSize(2);
-    glBegin(GL_POINTS);for(int i=0;i<240;++i){float x=std::fmod(i*7.37f+ambientTime*.12f,42.f),z=std::fmod(i*3.79f,42.f),y=std::fmod(i*.37f+ambientTime*.15f,8.f);glColor4f(.43f,.72f,.73f,.25f);glVertex3f(x,y,z);}glEnd();
+    glBegin(GL_POINTS);for(int i=0;i<240;++i){float x=std::fmod(i*7.37f+ambientTime*.12f,static_cast<float>(WORLD_SIZE)),z=std::fmod(i*3.79f,static_cast<float>(WORLD_SIZE)),y=std::fmod(i*.37f+ambientTime*.15f,8.f);glColor4f(.43f,.72f,.73f,.25f);glVertex3f(x,y,z);}glEnd();
     glDepthMask(GL_TRUE);glEnable(GL_TEXTURE_2D);glEnable(GL_LIGHTING);
 }
 void rect(float x,float y,float w,float h,Color c,float alpha=1) {color(c,alpha);glBegin(GL_QUADS);glVertex2f(x,y);glVertex2f(x+w,y);glVertex2f(x+w,y+h);glVertex2f(x,y+h);glEnd();}
@@ -350,15 +401,15 @@ void meter(float x,float y,const char* name,float value,Color c) {
     text(x,y,name);text(x+142,y,std::to_string(static_cast<int>(value)),c);rect(x,y+8,165,4,{.12f,.22f,.24f});rect(x,y+8,165*value/100,4,c);
 }
 void mapPanel(bool large) {
-    float s=large?8.f:3.0f,mx=large?width*.5f-168:width-155.f,my=large?height*.5f-168:120.f;
-    rect(mx-12,my-30,42*s+24,42*s+55,{.025f,.075f,.09f},.95f);text(mx,my-12,large?"구역 지도 / M 닫기":"지도 / M",{.51f,.76f,.72f});
+    float s=large?336.f/WORLD_SIZE:126.f/WORLD_SIZE,mx=large?width*.5f-168:width-155.f,my=large?height*.5f-168:120.f;
+    rect(mx-12,my-30,WORLD_SIZE*s+24,WORLD_SIZE*s+55,{.025f,.075f,.09f},.95f);text(mx,my-12,large?"구역 지도 / M 닫기":"지도 / M",{.51f,.76f,.72f});
     for(const auto& b:world.districts[world.district].buildings)rect(mx+b.x*s,my+b.z*s,b.w*s,b.d*s,{.23f,.36f,.36f});
     const auto& d=world.districts[world.district];for(const auto& c:d.caches)if(!c.taken)rect(mx+c.p.x*s-1,my+c.p.z*s-1,3,3,{.7f,.65f,.38f});
     rect(mx+d.relay.x*s-3,my+d.relay.z*s-3,6,6,d.repaired?Color{.3f,.9f,.65f}:Color{.9f,.45f,.18f});
     rect(mx+world.player.x*s-3,my+world.player.z*s-3,6,6,{.6f,1,.92f});
-    if(world.district<2)rect(mx+40*s,my+20*s,2*s,2*s,{.3f,.68f,.75f});
+    if(world.district<2)rect(mx+(WORLD_SIZE-2)*s,my+20*s,2*s,2*s,{.3f,.68f,.75f});
     if(world.district>0)rect(mx,my+20*s,2*s,2*s,{.3f,.68f,.75f});
-    if(large){text(mx-5,my+42*s+50,"청록: 위치·통로 / 노랑: 실외 물자 / 주황: 중계기");text(mx-5,my+42*s+75,"거주구  ↔  소금 시장  ↔  옛 산업시설");}
+    if(large){text(mx-5,my+WORLD_SIZE*s+50,"청록: 위치·통로 / 노랑: 실외 물자 / 주황: 중계기");text(mx-5,my+WORLD_SIZE*s+75,"거주구  ↔  소금 시장  ↔  옛 산업시설");}
 }
 void hud() {
     glDisable(GL_FOG);glDisable(GL_LIGHTING);glDisable(GL_DEPTH_TEST);glDisable(GL_TEXTURE_2D);
@@ -466,7 +517,7 @@ void refreshAim() {
 }
 void aim(int x,int y){if(capture)return;mouseX=x;mouseY=y;mouseKnown=true;}
 void mouse(int button,int state,int x,int y){aim(x,y);refreshAim();if(button==GLUT_LEFT_BUTTON&&state==GLUT_DOWN&&!showHelp)world.attack(true);}
-void wheel(int,int dir,int,int){zoom=std::max(9.f,std::min(26.f,zoom-dir));}
+void wheel(int,int dir,int,int){zoom=std::max(9.f,std::min(38.f,zoom-dir));}
 void reshape(int w,int h){width=std::max(640,w);height=std::max(480,h);glViewport(0,0,w,h);}
 void makeTexture() {
     unsigned char pixels[64*64*3];unsigned int seed=42;
@@ -478,11 +529,12 @@ int RunSurvivalGame(int argc,char** argv) {
     if(argc>1&&std::string(argv[1])=="--smoke-test")return abyss::RunTests();
     std::string option=argc>1?argv[1]:"";
     bool tooltipCapture=option.size()==19&&option.compare(0,18,"--capture-tooltip-")==0&&option[18]>='0'&&option[18]<='5';
-    capture=option=="--capture-gameplay"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||tooltipCapture;
+    capture=option=="--capture-gameplay"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
     captureDistrict=argc>1&&std::string(argv[1])=="--capture-stage-two"?1:0;
-    world.reset();if(capture){world.mode=Mode::Playing;world.district=captureDistrict;world.player={18,21};cameraX=18;cameraZ=21;zoom=19;}
-    if(option=="--capture-interior"||option=="--capture-search"){world.player={12.5f,13};cameraX=12.5f;cameraZ=12;zoom=7;
-        if(option=="--capture-search"){world.player=world.districts[0].furniture[1].access;world.interact();}}
+    world.reset();if(capture){world.mode=Mode::Playing;world.district=captureDistrict;world.player={43,23};cameraX=43;cameraZ=35;zoom=36;}
+    if(option=="--capture-interior"||option=="--capture-search"){world.player={15,13};cameraX=15;cameraZ=10;zoom=10;
+        if(option=="--capture-search"){world.player=world.districts[0].furniture[0].access;world.interact();}}
+    if(option=="--capture-clinic"||option=="--capture-lab"){const auto& b=world.districts[0].buildings[option=="--capture-clinic"?1:5];world.player={b.x+b.w*.5f,b.z+b.d*.7f};cameraX=b.x+b.w*.5f;cameraZ=b.z+b.d*.5f;zoom=11;}
     if(option=="--capture-melee"||option=="--capture-harpoon"){
         world.facing={1,0};world.attack(option=="--capture-harpoon");world.attackFx=world.attackDuration*.55f;zoom=11;
     }

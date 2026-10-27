@@ -7,11 +7,14 @@ namespace abyss
 {
 struct Vec { float x, z; };
 struct Box { float x, z, w, d, h; int kind; };
-struct Building { float x, z, w, d, h; const char* name; int style; };
+constexpr int WORLD_SIZE=84;
+enum class BuildingKind { Home, Clinic, Market, Workshop, Lab, Chapel, Utility };
+struct Room { Box bounds; const char* name; int finish; };
+struct Building { float x, z, w, d, h; const char* name; int style; BuildingKind type; std::vector<Room> rooms; std::vector<Box> partitions; };
 enum Item { Air, Food, Medicine, Battery, Scrap, Harpoon, ItemCount };
 struct ItemInfo { const char* name; const char* description; const char* usage; };
 const ItemInfo& itemInfo(Item item);
-enum class FurnitureKind { Shelf, Drawers, Wardrobe, Fridge, Bed, Table, Chair, Rug };
+enum class FurnitureKind { Shelf, Drawers, Wardrobe, Fridge, Bed, Table, Chair, Rug, Sofa, Sink, Toilet, Bath, Stove, Console, Tank, Workbench, MedicalBed, Pew };
 struct Loot { Item item; int count; };
 struct Furniture {
     Box bounds;
@@ -30,6 +33,7 @@ struct District {
     const char* subtitle;
     std::vector<Building> buildings;
     std::vector<Box> walls;
+    std::vector<Box> props;
     std::vector<Cache> caches;
     std::vector<Furniture> furniture;
     std::vector<Creature> creatures;

@@ -1,45 +1,77 @@
-#include "stdafx.h"
+﻿#include "stdafx.h"
 #include "SurvivalWorld.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <sstream>
 #include <queue>
+#include <stdexcept>
 
 namespace abyss
 {
 namespace {
-const float SIZE = 42;
-const Vec SHELTER{6,21}, WEST{1.6f,21}, EAST{40.4f,21};
+const float SIZE = static_cast<float>(WORLD_SIZE);
+const Vec SHELTER{6,21}, WEST{1.6f,21}, EAST{WORLD_SIZE-1.6f,21};
 float clamp(float v) { return std::max(0.f, std::min(100.f, v)); }
-void building(District& d, float x, float z, float w, float depth, float h, const char* name, int style) {
-    d.buildings.push_back({x,z,w,depth,h,name,style});
-    // All houses have a 1.8 m opening in the south wall. Geometry and collision share these walls.
-    d.walls.push_back({x,z,w,.22f,h,0});
-    d.walls.push_back({x,z,.22f,depth,h,0});
+void building(District& d,float x,float z,float w,float depth,float h,const char* name,int style,BuildingKind type) {
+    Building b{x,z,w,depth,h,name,style,type,{},{}};
+    d.walls.push_back({x,z,w,.22f,h,0});d.walls.push_back({x,z,.22f,depth,h,0});
     d.walls.push_back({x+w-.22f,z,.22f,depth,h,0});
     d.walls.push_back({x,z+depth-.22f,w*.5f-.9f,.22f,h,0});
     d.walls.push_back({x+w*.5f+.9f,z+depth-.22f,w*.5f-.9f,.22f,h,0});
+    const char* roomNames[7][4]={
+        {"침실","주방","거실","욕실"},{"병실","약품 보관실","접수실","처치실"},
+        {"식품 매장","냉장 창고","계산대","직원 휴게실"},{"부품 창고","정비 작업실","장비실","제어실"},
+        {"표본 연구실","배양실","관측실","기록실"},{"추모실","유물 보관실","예배실","관리실"},
+        {"보관실","설비실","보관실","설비실"}};
+    float mid=x+w*.5f,rw=w*.5f-1.25f;
+    bool small=type==BuildingKind::Utility;int rows=small?1:2;float rd=depth/rows;
+    for(int row=0;row<rows;++row)for(int side=0;side<2;++side){
+        int n=row*2+side;float rx=side?mid+1.05f:x+.25f,rz=z+row*rd+.25f;
+        b.rooms.push_back({{rx,rz,rw,rd-.5f,.02f,0},roomNames[static_cast<int>(type)][n],(static_cast<int>(type)*2+n)%5});
+    }
+    auto wall=[&](Box v){b.partitions.push_back(v);d.walls.push_back(v);};
+    // A continuous central corridor joins all rooms and the entrance. Each room has a 1.8 m doorway.
+    for(int side=0;side<2;++side){float xx=side?mid+1:mid-1.2f;
+        for(int row=0;row<rows;++row){float rz=z+row*rd,door=rz+rd*.5f;
+            wall({xx,rz,.2f,rd*.5f-.9f,2.5f,3});wall({xx,door+.9f,.2f,rd*.5f-.9f,2.5f,3});}}
+    if(!small){wall({x+.22f,z+rd,rw,.2f,2.5f,3});wall({mid+1.2f,z+rd,rw-.2f,.2f,2.5f,3});}
+    d.buildings.push_back(b);
 }
 void furnish(District& d,int house,int area) {
-    const auto& b=d.buildings[house];float x=b.x,z=b.z,w=b.w,depth=b.d;
-    auto add=[&](FurnitureKind kind,Box bounds,Vec access,std::vector<Loot> loot) {
-        d.furniture.push_back({bounds,kind,access,house,loot,false});
+    const auto& b=d.buildings[house];
+    auto add=[&](FurnitureKind kind,float x,float z,float w,float depth,float h,Vec access,std::vector<Loot> loot={}) {
+        Box bounds{x,z,w,depth,h,2};d.furniture.push_back({bounds,kind,access,house,loot,false});
         if(kind!=FurnitureKind::Rug)d.walls.push_back(bounds);
     };
-    // Furnishings share their dimensions with collision. Access points are on the room side.
-    add(FurnitureKind::Shelf,{x+.5f,z+.5f,1.8f,.7f,1.9f,1},{x+1.5f,z+2},
-        house==0?std::vector<Loot>{{Air,1}}:(house==3?std::vector<Loot>{{Scrap,3},{Battery,1}}:std::vector<Loot>{}));
-    add(FurnitureKind::Fridge,{x+w-1.5f,z+.5f,1,.9f,1.8f,1},{x+w-1,z+2},
-        house==0||house==2?std::vector<Loot>{{Food,house==2?2:1}}:std::vector<Loot>{});
-    add(FurnitureKind::Wardrobe,{x+.5f,z+2.6f,1.3f,.85f,2.1f,1},{x+1,z+4},
-        house==4?std::vector<Loot>{{Harpoon,6}}:(house==2&&area==1?std::vector<Loot>{{Air,1}}:std::vector<Loot>{}));
-    add(FurnitureKind::Drawers,{x+w-1.5f,z+2.6f,1,.8f,.95f,1},{x+w-1,z+4},
-        house==1?std::vector<Loot>{{Medicine,1}}:(house==2?std::vector<Loot>{{Scrap,1}}:std::vector<Loot>{}));
-    add(FurnitureKind::Bed,{x+.5f,z+depth-2.2f,1.5f,1.6f,.6f,2},{},{});
-    add(FurnitureKind::Table,{x+w-2.6f,z+depth-2.4f,1.5f,.9f,.8f,2},{},{});
-    add(FurnitureKind::Chair,{x+w-1.8f,z+depth-1.2f,.5f,.5f,.9f,2},{},{});
-    add(FurnitureKind::Rug,{x+2,z+2.3f,w-4,2.8f,.02f,2},{},{});
+    // Storage is attached to the back wall in each room; room centers and doorways stay clear.
+    for(size_t n=0;n<b.rooms.size();++n){const auto& r=b.rooms[n].bounds;float x=r.x+.35f,z=r.z+.35f;
+        FurnitureKind storage=FurnitureKind::Shelf;std::vector<Loot> loot;
+        if(n==0){loot={{Air,1}};if(b.type==BuildingKind::Workshop)loot={{Scrap,3},{Battery,1}};}
+        if(n==1){storage=FurnitureKind::Fridge;if(b.type==BuildingKind::Home||b.type==BuildingKind::Market)loot={{Food,2}};
+            else if(b.type==BuildingKind::Clinic){storage=FurnitureKind::Drawers;loot={{Medicine,1}};}
+            else {storage=FurnitureKind::Shelf;loot={{Scrap,2}};}}
+        if(n==2)storage=FurnitureKind::Wardrobe;
+        if(n==3){storage=FurnitureKind::Drawers;if(b.type==BuildingKind::Lab)loot={{Battery,1}};if(b.type==BuildingKind::Workshop)loot={{Harpoon,6}};}
+        add(storage,x,z,1.3f,.7f,storage==FurnitureKind::Drawers?.9f:1.85f,{x+.65f,z+1.5f},loot);
+        if(b.type==BuildingKind::Utility){add(FurnitureKind::Tank,r.x+r.w-1.2f,r.z+r.d-1.3f,.8f,.8f,1.8f,{});continue;}
+        float px=r.x+.35f,pz=r.z+r.d-2.25f;
+        FurnitureKind main=FurnitureKind::Table;
+        switch(b.type){
+        case BuildingKind::Home:main=n==0?FurnitureKind::Bed:n==1?FurnitureKind::Stove:n==2?FurnitureKind::Sofa:FurnitureKind::Bath;break;
+        case BuildingKind::Clinic:main=(n==0||n==3)?FurnitureKind::MedicalBed:n==1?FurnitureKind::Sink:FurnitureKind::Table;break;
+        case BuildingKind::Market:main=n==0?FurnitureKind::Shelf:n==1?FurnitureKind::Tank:n==2?FurnitureKind::Console:FurnitureKind::Table;break;
+        case BuildingKind::Workshop:main=n==0?FurnitureKind::Shelf:n==1?FurnitureKind::Workbench:n==2?FurnitureKind::Tank:FurnitureKind::Console;break;
+        case BuildingKind::Lab:main=n==0?FurnitureKind::Workbench:n==1?FurnitureKind::Tank:n==2?FurnitureKind::Console:FurnitureKind::Table;break;
+        case BuildingKind::Chapel:main=n==2?FurnitureKind::Pew:n==0?FurnitureKind::Console:FurnitureKind::Table;break;
+        default:break;}
+        // Decorative shelves use the same model but are not additional searchable containers.
+        if(main==FurnitureKind::Shelf)main=FurnitureKind::Workbench;
+        add(main,px,pz,1.6f,1.6f,1,{});
+        if(b.type==BuildingKind::Home&&n==3){add(FurnitureKind::Toilet,r.x+r.w-1.15f,pz,.75f,.9f,.9f,{});add(FurnitureKind::Sink,r.x+r.w-1.15f,r.z+.4f,.75f,.7f,.9f,{});}
+        else{add(FurnitureKind::Chair,r.x+r.w-1.1f,pz+.8f,.55f,.55f,.85f,{});}
+        if(b.type==BuildingKind::Home&&n==2)add(FurnitureKind::Rug,r.x+2.1f,r.z+1.7f,std::max(.6f,r.w-2.6f),1.7f,.02f,{});
+    }
 }
 }
 const ItemInfo& itemInfo(Item item) {
@@ -64,17 +96,30 @@ void World::reset() {
     const char* names[]={"01 / 침수 거주구","02 / 소금 시장","03 / 옛 산업시설"};
     const char* subtitles[]={"네레이드 정착촌 / 수심 1,100m","버려진 상업구 / 수심 1,240m","압력 발전소 / 수심 1,480m"};
     for(int i=0;i<3;++i) {
-        auto& d=districts[i]; d.name=names[i]; d.subtitle=subtitles[i]; d.relay={34,30};
-        building(d,9,8,7,8,3.3f,"제7 거주동",i);
-        building(d,22,7,9,9,4.1f,i==1?"소금 상점":"의료소",i);
-        building(d,10,27,7,8,3.1f,"주택",i);
-        building(d,23,27,7,7,3.7f,i==2?"제어실":"환승역",i);
-        building(d,33,7,6,8,4.7f,"기록 보관소",i);
+        auto& d=districts[i]; d.name=names[i]; d.subtitle=subtitles[i]; d.relay={73,49};
+        building(d,9,3,12,14,3.6f,"거주동 07 / 침수 주택",i,BuildingKind::Home);
+        building(d,26,3,12,14,4.4f,"네레이드 의료센터",i,BuildingKind::Clinic);
+        building(d,48,3,14,14,3.7f,"배급 상점 / 소금 시장",i,BuildingKind::Market);
+        building(d,67,3,12,14,5.1f,"압력 정비소",i,BuildingKind::Workshop);
+        building(d,8,28,14,16,4.1f,"거주동 12 / 가족 숙소",i,BuildingKind::Home);
+        building(d,26,28,12,16,4.8f,"해양 생물 연구소",i,BuildingKind::Lab);
+        building(d,48,28,14,16,5.7f,"침묵의 예배당",i,BuildingKind::Chapel);
+        building(d,67,28,12,16,4.6f,"동부 기계 공장",i,BuildingKind::Workshop);
+        building(d,8,55,14,15,4.2f,"잠수사 공동 숙소",i,BuildingKind::Home);
+        building(d,26,55,12,15,4.3f,"격리 진료소",i,BuildingKind::Clinic);
+        building(d,48,55,14,15,4.8f,"심층 관측 연구소",i,BuildingKind::Lab);
+        building(d,67,55,12,15,3.8f,"식료품 보관소",i,BuildingKind::Market);
+        building(d,10,75,10,6,2.8f,"급수 펌프동",i,BuildingKind::Utility);
+        building(d,29,75,8,6,2.6f,"변전 부속동",i,BuildingKind::Utility);
+        building(d,52,75,10,6,2.8f,"정비 창고",i,BuildingKind::Utility);
         for(int house=0;house<static_cast<int>(d.buildings.size());++house)furnish(d,house,i);
+        d.props={{30,25,3.5f,1.5f,1.5f,5},{54,46,4,1.7f,1.6f,5},{4,34,1.5f,2,2,6},{4,37,1.5f,2,2,6},
+            {64,60,1.3f,1.3f,1,4},{24,58,1,2,1.2f,4},{67,73,8,.25f,1.3f,7},{4,57,.25f,10,1.3f,7}};
+        for(const auto& prop:d.props)d.walls.push_back(prop);
         // Only outdoor salvage is loose; indoor items live in furniture, including empty containers.
-        d.caches={{{18.5f,23},Scrap,2},{{31.5f,18},Battery,1},{{8,23},Air,1},{{36,33},Food,1}};
-        for(int j=0;j<5+i*2;++j) {
-            Vec p{19.f+static_cast<float>((j*7)%19),18.f+static_cast<float>((j*5)%7)};
+        d.caches={{{18.5f,23},Scrap,2},{{43,36},Battery,1},{{8,23},Air,1},{{43,62},Food,1}};
+        for(int j=0;j<14+i*3;++j) {
+            Vec p{24.f+static_cast<float>((j*7)%54),19.f+static_cast<float>(j%3)}; if(j>7)p={41.f+static_cast<float>(j%3),30.f+(j-8)*4.f};
             d.creatures.push_back({p,p,p,75.f+20*(j%2),0,0,j%2});
         }
     }
@@ -121,7 +166,7 @@ void World::interact() {
         oxygen=battery=100;say("대피소 압축기 가동. 산소와 배터리를 보충했습니다.");return;
     }
     if(district<2&&distance(player,EAST)<2){++district;player={3,21};say("압력 통로를 건넜습니다. 물자와 괴물의 상태는 유지됩니다.");return;}
-    if(district>0&&distance(player,WEST)<2){--district;player={39,21};say("이전 구역으로 돌아왔습니다.");return;}
+    if(district>0&&distance(player,WEST)<2){--district;player={WORLD_SIZE-3.f,21};say("이전 구역으로 돌아왔습니다.");return;}
     auto& d=districts[district];
     if(distance(player,d.relay)<2) {
         if(d.repaired){say("이미 가동 중인 중계기입니다.");return;}
@@ -227,14 +272,14 @@ int RunTests() {
     auto check=[&](bool ok,const char* name){std::cout<<(ok?"PASS ":"FAIL ")<<name<<"\n";if(!ok)++failures;};
     World w;w.reset();w.mode=Mode::Playing;
     check(w.districts.size()==3&&w.bag[Air]==2,"initial survival state");
-    check(w.blocked(0,{9,10})&&!w.blocked(0,{12.5f,16}),"solid wall and open doorway");
+    check(w.blocked(0,{9,10})&&!w.blocked(0,{15,17}),"solid wall and open doorway");
     check(!w.visible({8,10},{11,10}),"walls block sight and attacks");
     w.player={8,23};w.interact();int air=w.bag[Air];w.interact();check(air==3&&w.bag[Air]==3,"loot cannot duplicate");
     w.oxygen=40;w.consume(Air);check(w.oxygen==100&&w.bag[Air]==2,"consumable and clamp");
     w.consume(Air);check(w.bag[Air]==2,"full resource preserves item");
-    w.player={34,30};w.bag[Scrap]=2;w.interact();check(!w.districts[0].repaired,"repair cost enforced");
+    w.player=w.districts[0].relay;w.bag[Scrap]=2;w.interact();check(!w.districts[0].repaired,"repair cost enforced");
     w.bag[Scrap]=9;w.interact();check(w.districts[0].repaired&&w.bag[Scrap]==6,"relay repair");
-    w.player={40.4f,21};w.interact();check(w.district==1&&!w.blocked(1,w.player),"forward district travel");
+    w.player={WORLD_SIZE-1.6f,21};w.interact();check(w.district==1&&!w.blocked(1,w.player),"forward district travel");
     w.player={1.6f,21};w.interact();check(w.district==0&&w.districts[0].caches[2].taken,"return preserves loot");
     w.player={6,21};w.oxygen=5;w.interact();check(w.oxygen==100&&w.mode==Mode::Playing,"shelter refill and rescue gate");
     w.mode=Mode::Paused;w.update(.05f,{1,0},false);check(w.oxygen==100&&w.player.x==6,"pause freezes simulation");
@@ -270,31 +315,35 @@ int RunTests() {
     check(w.attackFx==0,"empty weapon does not animate a false shot");
     w.stamina=0;w.attack(false);check(w.attackFx==0,"exhaustion does not animate a false melee attack");
     w.reset();w.mode=Mode::Playing;
+    auto storage=[&](FurnitureKind kind,int house)->Furniture& {
+        for(auto& f:w.districts[0].furniture)if(f.kind==kind&&f.building==house)return f;
+        throw std::runtime_error("Missing test container");
+    };
     w.player=w.districts[0].furniture[0].access;w.interact();
     check(w.bag[Air]==3&&w.districts[0].furniture[0].searched&&w.districts[0].furniture[0].contents.empty(),"shelf transfers its supplies once");
     w.interact();check(w.bag[Air]==3,"searched furniture cannot duplicate loot");
-    w.player=w.districts[0].furniture[2].access;auto beforeEmpty=w.bag;w.interact();
-    check(w.bag==beforeEmpty&&w.districts[0].furniture[2].searched,"empty wardrobe is searchable without rewards");
-    w.player={40.4f,21};w.interact();w.player={1.6f,21};w.interact();
-    check(w.district==0&&w.districts[0].furniture[0].searched&&w.districts[0].furniture[2].searched,"furniture search state survives district travel");
+    w.player=storage(FurnitureKind::Wardrobe,0).access;auto beforeEmpty=w.bag;w.interact();
+    check(w.bag==beforeEmpty&&storage(FurnitureKind::Wardrobe,0).searched,"empty wardrobe is searchable without rewards");
+    w.player={WORLD_SIZE-1.6f,21};w.interact();w.player={1.6f,21};w.interact();
+    check(w.district==0&&w.districts[0].furniture[0].searched&&storage(FurnitureKind::Wardrobe,0).searched,"furniture search state survives district travel");
     w.player={8,10};check(w.nearbyFurniture()==-1,"cannot search furniture through exterior wall");
-    w.player=w.districts[0].furniture[1].access;w.interact();check(w.bag[Food]==3,"fridge yields food");
-    w.player=w.districts[0].furniture[11].access;w.interact();check(w.bag[Medicine]==2,"medical drawers yield medicine");
-    w.player=w.districts[0].furniture[24].access;int scrapBefore=w.bag[Scrap],batteryBefore=w.bag[Battery];w.interact();
+    w.player=storage(FurnitureKind::Fridge,0).access;w.interact();check(w.bag[Food]==4,"fridge yields food");
+    w.player=storage(FurnitureKind::Drawers,1).access;w.interact();check(w.bag[Medicine]==2,"medical drawers yield medicine");
+    w.player=storage(FurnitureKind::Shelf,3).access;int scrapBefore=w.bag[Scrap],batteryBefore=w.bag[Battery];w.interact();
     check(w.bag[Scrap]==scrapBefore+3&&w.bag[Battery]==batteryBefore+1,"container transfers multiple item types");
     w.reset();check(!w.districts[0].furniture[0].searched&&w.districts[0].furniture[0].contents.size()==1,"new game restores furniture contents");
     // Flood-fill the actual collision map: every supply, relay and exit must be reachable on foot.
     for(int area=0;area<3;++area) {
-        bool visited[84][84]={};std::queue<std::pair<int,int>> queue;
+        constexpr int GRID=WORLD_SIZE*2;bool visited[GRID][GRID]={};std::queue<std::pair<int,int>> queue;
         queue.push({12,42});visited[12][42]=true;
         while(!queue.empty()) {
             auto p=queue.front();queue.pop();const int dx[]={1,-1,0,0},dz[]={0,0,1,-1};
             for(int k=0;k<4;++k){int x=p.first+dx[k],z=p.second+dz[k];
-                if(x<0||z<0||x>=84||z>=84||visited[x][z]||w.blocked(area,{x*.5f,z*.5f}))continue;
+                if(x<0||z<0||x>=GRID||z>=GRID||visited[x][z]||w.blocked(area,{x*.5f,z*.5f}))continue;
                 visited[x][z]=true;queue.push({x,z});}
         }
         auto reachable=[&](Vec p){int x=static_cast<int>(p.x*2),z=static_cast<int>(p.z*2);return visited[x][z];};
-        bool ok=reachable(w.districts[area].relay)&&reachable({1.5f,21})&&reachable({40.5f,21});
+        bool ok=reachable(w.districts[area].relay)&&reachable({1.5f,21})&&reachable({WORLD_SIZE-1.5f,21});
         for(const auto& c:w.districts[area].caches)ok=ok&&reachable(c.p);
         int scrap=0,empty=0;
         for(const auto& f:w.districts[area].furniture)if(f.searchable()){
@@ -302,6 +351,11 @@ int RunTests() {
             ok=ok&&reachable(f.access);if(f.contents.empty())++empty;
             for(const auto& loot:f.contents)if(loot.item==Scrap)scrap+=loot.count;
         }
+        bool rooms=true;
+        for(const auto& b:w.districts[area].buildings)for(const auto& r:b.rooms)
+            rooms=rooms&&reachable({r.bounds.x+r.bounds.w*.5f,r.bounds.z+r.bounds.d*.5f});
+        check(rooms,"every room reachable from shelter");
+        check(w.districts[area].buildings.size()==15,"twelve main buildings and three annexes");
         check(ok,(std::string("all supplies and exits reachable / district ")+std::to_string(area+1)).c_str());
         check(scrap>=3&&empty>0,(std::string("repair loot and empty containers / district ")+std::to_string(area+1)).c_str());
     }
