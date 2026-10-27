@@ -30,15 +30,15 @@ void World::say(const std::string& s) { message=s; messageTime=4; }
 void World::reset() {
     *this = World{};
     bag = {{2,2,1,1,2,8}};
-    const char* names[]={"01 / THE DROWNED QUARTER","02 / SALT MARKET","03 / THE OLD WORKS"};
-    const char* subtitles[]={"NEREID COLONY / 1,100 M","ABANDONED COMMERCE / 1,240 M","PRESSURE PLANT / 1,480 M"};
+    const char* names[]={"01 / 침수 거주구","02 / 소금 시장","03 / 옛 산업시설"};
+    const char* subtitles[]={"네레이드 정착촌 / 수심 1,100m","버려진 상업구 / 수심 1,240m","압력 발전소 / 수심 1,480m"};
     for(int i=0;i<3;++i) {
         auto& d=districts[i]; d.name=names[i]; d.subtitle=subtitles[i]; d.relay={34,30};
-        building(d,9,8,7,8,3.3f,"HABITAT 07",i);
-        building(d,22,7,9,9,4.1f,i==1?"SALT / SUPPLIES":"MEDICAL",i);
-        building(d,10,27,7,8,3.1f,"RESIDENTIAL",i);
-        building(d,23,27,7,7,3.7f,i==2?"CONTROL":"TRANSIT",i);
-        building(d,33,7,6,8,4.7f,"ARCHIVE",i);
+        building(d,9,8,7,8,3.3f,"제7 거주동",i);
+        building(d,22,7,9,9,4.1f,i==1?"소금 상점":"의료소",i);
+        building(d,10,27,7,8,3.1f,"주택",i);
+        building(d,23,27,7,7,3.7f,i==2?"제어실":"환승역",i);
+        building(d,33,7,6,8,4.7f,"기록 보관소",i);
         // Supplies in interiors encourage entering through doors instead of collecting from the street.
         d.caches={{{12.5f,13},Air,1},{{26.5f,13},Medicine,1},{{13.5f,31},Food,2},
                   {{26,31},Scrap,3},{{35.5f,12},Harpoon,6},{{18.5f,23},Scrap,2},
@@ -48,7 +48,7 @@ void World::reset() {
             d.creatures.push_back({p,p,p,75.f+20*(j%2),0,0,j%2});
         }
     }
-    say("Find supplies. Repair each relay with 3 scrap, then return to the shelter.");
+    say("물자를 모아 각 중계기를 고철 3개로 수리한 뒤 대피소로 돌아오세요.");
 }
 bool World::blocked(int area, Vec p, float r) const {
     if(p.x<r+.5f||p.z<r+.5f||p.x>SIZE-.5f-r||p.z>SIZE-.5f-r)return true;
@@ -68,55 +68,66 @@ bool World::visible(Vec a, Vec b) const {
 }
 int World::repairedCount() const {int n=0;for(const auto& d:districts)if(d.repaired)++n;return n;}
 const char* World::prompt() const {
-    if(district==0&&distance(player,SHELTER)<2)return repairedCount()==3?"E / SEND RESCUE SIGNAL":"E / SHELTER: REFILL OXYGEN + BATTERY";
-    if(district>0&&distance(player,WEST)<2)return "E / RETURN TO PREVIOUS DISTRICT";
-    if(district<2&&distance(player,EAST)<2)return "E / TRAVEL TO NEXT DISTRICT";
+    if(district==0&&distance(player,SHELTER)<2)return repairedCount()==3?"E / 구조 신호 보내기":"E / 대피소: 산소·배터리 보충";
+    if(district>0&&distance(player,WEST)<2)return "E / 이전 구역으로 이동";
+    if(district<2&&distance(player,EAST)<2)return "E / 다음 구역으로 이동";
     const auto& d=districts[district];
-    if(distance(player,d.relay)<2)return d.repaired?"RELAY ONLINE":"E / REPAIR RELAY [3 SCRAP]";
-    for(const auto& c:d.caches)if(!c.taken&&distance(player,c.p)<1.7f&&visible(player,c.p))return "E / SEARCH SUPPLIES";
+    if(distance(player,d.relay)<2)return d.repaired?"중계기 가동 중":"E / 중계기 수리 [고철 3개]";
+    for(const auto& c:d.caches)if(!c.taken&&distance(player,c.p)<1.7f&&visible(player,c.p))return "E / 물자 수색";
     return "";
 }
 void World::interact() {
     if(mode!=Mode::Playing)return;
     if(district==0&&distance(player,SHELTER)<2) {
         if(repairedCount()==3){mode=Mode::Won;return;}
-        oxygen=battery=100;say("Shelter compressor online. Oxygen and battery replenished.");return;
+        oxygen=battery=100;say("대피소 압축기 가동. 산소와 배터리를 보충했습니다.");return;
     }
-    if(district<2&&distance(player,EAST)<2){++district;player={3,21};say("Pressure lock crossed. Supplies and creatures retain their state.");return;}
-    if(district>0&&distance(player,WEST)<2){--district;player={39,21};say("Returned to the previous district.");return;}
+    if(district<2&&distance(player,EAST)<2){++district;player={3,21};say("압력 통로를 건넜습니다. 물자와 괴물의 상태는 유지됩니다.");return;}
+    if(district>0&&distance(player,WEST)<2){--district;player={39,21};say("이전 구역으로 돌아왔습니다.");return;}
     auto& d=districts[district];
     if(distance(player,d.relay)<2) {
-        if(d.repaired){say("This relay is already online.");return;}
-        if(bag[Scrap]<3){say("Repair requires 3 scrap. Search homes and cargo crates.");return;}
-        bag[Scrap]-=3;d.repaired=true;say("Relay restored. Repair all 3 and signal rescue from the shelter.");return;
+        if(d.repaired){say("이미 가동 중인 중계기입니다.");return;}
+        if(bag[Scrap]<3){say("고철 3개가 필요합니다. 집과 보급 상자를 수색하세요.");return;}
+        bag[Scrap]-=3;d.repaired=true;say("중계기 복구 완료. 3곳을 모두 수리하고 대피소에서 구조를 요청하세요.");return;
     }
-    const char* names[]={"oxygen cylinder","ration","medical kit","battery","scrap","harpoons"};
+    const char* names[]={"산소통","식량","치료제","배터리","고철","작살"};
     for(auto& c:d.caches)if(!c.taken&&distance(player,c.p)<1.7f&&visible(player,c.p)) {
-        bag[c.item]+=c.count;c.taken=true;noise=2;say(std::string("Recovered ")+std::to_string(c.count)+" x "+names[c.item]);return;
+        bag[c.item]+=c.count;c.taken=true;noise=2;say(std::string("획득: ")+std::to_string(c.count)+" x "+names[c.item]);return;
     }
-    say("Nothing within reach. Approach a crate, relay or pressure lock.");
+    say("상호작용할 대상이 없습니다. 상자·중계기·압력 통로에 접근하세요.");
 }
 void World::consume(Item item) {
     if(mode!=Mode::Playing&&mode!=Mode::Inventory)return;
     float* value=nullptr;
     if(item==Air)value=&oxygen; if(item==Food)value=&hunger;
     if(item==Medicine)value=&health; if(item==Battery)value=&battery;
-    if(!value||bag[item]<=0){say("No supplies of that type.");return;}
-    if(*value>=100){say("Already full. Supply preserved.");return;}
-    --bag[item];*value=clamp(*value+(item==Medicine?45.f:60.f));say("Supply used.");
+    if(!value||bag[item]<=0){say("해당 물자가 없습니다.");return;}
+    if(*value>=100){say("이미 가득 찼습니다. 물자는 사용하지 않았습니다.");return;}
+    --bag[item];*value=clamp(*value+(item==Medicine?45.f:60.f));say("물자를 사용했습니다.");
+}
+void World::aimAt(Vec target) {
+    mouseAiming=true;
+    float d=distance(player,target);
+    // Keep the last valid direction while the cursor crosses the player's feet.
+    if(d>.4f)facing={(target.x-player.x)/d,(target.z-player.z)/d};
 }
 void World::attack(bool ranged) {
     if(mode!=Mode::Playing||cooldown>0)return;
-    if(ranged&&bag[Harpoon]<=0){say("No harpoons. Use Space for a melee strike.");return;}
-    if(!ranged&&stamina<18){say("Too exhausted to strike. Recover stamina.");return;}
+    if(ranged&&bag[Harpoon]<=0){say("작살이 없습니다. 스페이스 키로 근접 공격하세요.");return;}
+    if(!ranged&&stamina<18){say("공격할 기력이 부족합니다. 잠시 쉬세요.");return;}
     if(ranged)--bag[Harpoon];else stamina-=18;
-    cooldown=ranged?.8f:.6f;attackFx=.18f;noise=ranged?4.f:1.5f;
+    cooldown=ranged?.8f:.6f;attackDuration=ranged?.5f:.45f;attackFx=attackDuration;noise=ranged?4.f:1.5f;
+    attackKind=ranged?AttackKind::Harpoon:AttackKind::Melee;
+    attackOrigin=player;attackDirection=facing;attackHit=false;
     Creature* hit=nullptr;float nearest=ranged?10.f:1.8f;
     for(auto& c:districts[district].creatures) {
         float d=distance(player,c.p);float dot=((c.p.x-player.x)*facing.x+(c.p.z-player.z)*facing.z)/std::max(.01f,d);
         if(c.health>0&&d<nearest&&dot>(ranged?.94f:.25f)&&visible(player,c.p)){hit=&c;nearest=d;}
     }
-    if(hit){hit->health-=ranged?85.f:40.f;hit->memory=5;hit->target=player;if(hit->health<=0){++kills;say("Threat neutralized.");}}
+    // Capture the actual strike/shot endpoint once; effects do not follow later movement or aim.
+    attackEnd=attackOrigin;
+    for(float step=.1f;step<=nearest;step+=.1f){Vec p{player.x+facing.x*step,player.z+facing.z*step};if(blocked(district,p,.02f))break;attackEnd=p;}
+    if(hit){attackHit=true;attackEnd=hit->p;hit->health-=ranged?85.f:40.f;hit->memory=5;hit->target=player;if(hit->health<=0){++kills;say("괴물을 처치했습니다.");}}
 }
 void World::update(float dt, Vec input, bool run) {
     if(mode!=Mode::Playing)return;
@@ -129,7 +140,8 @@ void World::update(float dt, Vec input, bool run) {
         input.x/=length;input.z/=length;
         // Screen-relative WASD under the 45-degree isometric camera.
         Vec direction{(input.x+input.z)*.7071068f,(input.z-input.x)*.7071068f};
-        facing=direction;float speed=crouch?1.6f:(sprint?4.5f:2.8f);
+        if(!mouseAiming)facing=direction;
+        float speed=crouch?1.6f:(sprint?4.5f:2.8f);
         move(player,{direction.x*speed*dt,direction.z*speed*dt});
     }
     stamina=clamp(stamina+dt*(sprint?-17.f:11.f));
@@ -161,7 +173,7 @@ std::string World::snapshot() const {
     s<<"{\"type\":\"world_snapshot\",\"world\":{\"id\":\"nereid-survival\",\"name\":\"Nereid / Drowned Colony\",\"status\":\""<<(health<25?"critical":"healthy")
      <<"\",\"active_stage_id\":\"district-"<<district<<"\",\"game_state\":\""<<(mode==Mode::Playing?"playing":"paused")<<"\",\"player\":{\"oxygen\":"<<int(oxygen)<<",\"power\":"<<int(battery)<<",\"hull\":"<<int(health)<<",\"collected_logs\":"<<repairedCount()<<"},\"stages\":[";
     for(int i=0;i<3;++i){if(i)s<<",";s<<"{\"id\":\"district-"<<i<<"\",\"name\":\""<<districts[i].name<<"\",\"status\":\""<<(i==district?"healthy":"idle")<<"\",\"npcs\":[],\"mobs\":[";
-        for(size_t j=0;j<districts[i].creatures.size();++j){if(j)s<<",";const auto& c=districts[i].creatures[j];s<<"{\"id\":\"creature-"<<i<<"-"<<j<<"\",\"name\":\""<<(c.kind?"Abyssal crawler":"Drowned stalker")<<"\",\"status\":\""<<(c.health<=0?"neutralized":(c.memory>0?"hunting":"roaming"))<<"\"}";}s<<"]}";}
+        for(size_t j=0;j<districts[i].creatures.size();++j){if(j)s<<",";const auto& c=districts[i].creatures[j];s<<"{\"id\":\"creature-"<<i<<"-"<<j<<"\",\"name\":\""<<(c.kind?"심해 기어다니는 자":"침수 추적자")<<"\",\"status\":\""<<(c.health<=0?"neutralized":(c.memory>0?"hunting":"roaming"))<<"\"}";}s<<"]}";}
     s<<"],\"villages\":[{\"id\":\"nereid\",\"name\":\"Abandoned Nereid Colony\",\"status\":\"warning\",\"npcs\":[]}]}}";return s.str();
 }
 int RunTests() {
@@ -191,6 +203,26 @@ int RunTests() {
     w.oxygen=0;w.health=.1f;w.update(.05f,{0,0},false);check(w.mode==Mode::Dead,"oxygen depletion causes death");
     w.reset();w.mode=Mode::Playing;for(auto& d:w.districts)d.repaired=true;w.interact();check(w.mode==Mode::Won,"three relays unlock rescue");
     check(w.snapshot().find("district-2")!=std::string::npos,"monitor exposes all districts");
+    w.reset();w.mode=Mode::Playing;w.districts[0].creatures.clear();
+    w.aimAt({30,21});
+    for(int frame=0;frame<60;++frame)w.update(1.f/60,{0,1},false);
+    check(w.facing.x==1&&w.facing.z==0,"movement never overwrites mouse facing");
+    w.aimAt({w.player.x,w.player.z+5});
+    check(w.facing.x==0&&w.facing.z==1,"aim changes while stationary");
+    w.aimAt(w.player);check(w.facing.z==1,"aim dead zone preserves valid heading");
+    w.attack(false);Vec locked=w.attackDirection;Vec origin=w.attackOrigin;
+    check(w.attackKind==AttackKind::Melee&&w.attackFx==.45f&&w.stamina==82,"melee animation starts with stamina cost");
+    w.aimAt({w.player.x+5,w.player.z});w.update(.05f,{1,0},false);
+    check(distance(w.attackDirection,locked)==0&&distance(w.attackOrigin,origin)==0,"attack pose and trail retain original direction");
+    float fx=w.attackFx;w.mode=Mode::Paused;w.update(.05f,{0,0},false);
+    check(w.attackFx==fx,"pause freezes attack animation");w.mode=Mode::Playing;
+    for(int frame=0;frame<20;++frame)w.update(.05f,{0,0},false);
+    check(w.attackFx==0&&w.cooldown==0,"attack recovers to idle");
+    w.player={8,10};w.facing={1,0};w.attack(true);
+    check(w.attackKind==AttackKind::Harpoon&&w.attackFx==.5f&&w.attackEnd.x<9,"harpoon effect stops at wall");
+    w.cooldown=0;w.attackFx=0;w.bag[Harpoon]=0;w.attack(true);
+    check(w.attackFx==0,"empty weapon does not animate a false shot");
+    w.stamina=0;w.attack(false);check(w.attackFx==0,"exhaustion does not animate a false melee attack");
     // Flood-fill the actual collision map: every supply, relay and exit must be reachable on foot.
     for(int area=0;area<3;++area) {
         bool visited[84][84]={};std::queue<std::pair<int,int>> queue;
