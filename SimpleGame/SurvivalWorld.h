@@ -16,6 +16,12 @@ struct Building { float x, z, w, d, h; const char* name; int style; BuildingKind
 enum Item { Air, Food, Medicine, Battery, Scrap, Harpoon, ItemCount };
 struct ItemInfo { const char* name; const char* description; const char* usage; };
 const ItemInfo& itemInfo(Item item);
+enum Gear { Knife, Pipe, Axe, Speargun, HeavySpeargun, WorkJacket, ArmorVest, WorkPants, ReinforcedPants, HardHat, ScoutHelmet, WorkGloves, CombatGloves, GearCount };
+enum GearSlot { MeleeSlot, RangedSlot, TopSlot, BottomSlot, HatSlot, GlovesSlot, SlotCount };
+struct GearInfo { const char* name; GearSlot slot; int damage, defense, bonus; const char* description; };
+const GearInfo& gearInfo(int gear);
+const char* slotName(int slot);
+struct GearDrop { Vec p; int gear; bool taken=false; };
 enum class FurnitureKind { Shelf, Drawers, Wardrobe, Fridge, Bed, Table, Chair, Rug, Sofa, Sink, Toilet, Bath, Stove, Console, Tank, Workbench, MedicalBed, Pew };
 struct Loot { Item item; int count; };
 struct Furniture {
@@ -25,6 +31,7 @@ struct Furniture {
     int building;
     std::vector<Loot> contents;
     bool searched = false;
+    std::vector<int> equipment;
     bool searchable() const;
     const char* name() const;
 };
@@ -37,6 +44,7 @@ struct District {
     std::vector<Box> walls;
     std::vector<Box> props;
     std::vector<Cache> caches;
+    std::vector<GearDrop> drops;
     std::vector<Furniture> furniture;
     std::vector<Creature> creatures;
     Vec relay;
@@ -47,6 +55,13 @@ enum class AttackKind { None, Melee, Harpoon };
 struct World {
     std::array<District, 3> districts;
     std::array<int, ItemCount> bag{};
+    std::array<int,GearCount> gearBag{};
+    std::array<int,SlotCount> equipped{{Pipe,Speargun,-1,-1,-1,-1}};
+    void equip(int gear);
+    void unequip(int slot);
+    int defense() const;
+    int attackBonus() const;
+    int damage(bool ranged) const;
     Vec player{6, 21}, facing{.7071f, -.7071f};
     Vec attackOrigin{}, attackDirection{}, attackEnd{};
     AttackKind attackKind = AttackKind::None;

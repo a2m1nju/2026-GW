@@ -10,6 +10,7 @@
 #include <future>
 #include <sstream>
 #include <cstring>
+#include <iostream>
 #include <map>
 #pragma comment(lib,"opengl32.lib")
 #pragma comment(lib,"winhttp.lib")
@@ -23,6 +24,7 @@ bool held[256]={},arrows[4]={},capture=false,showHelp=false;
 int captureDistrict=0;
 int mouseX=0,mouseY=0;
 bool mouseKnown=false;
+bool equipmentPanel=false;int gearScroll=0,gearSelected=Pipe;
 HWND gameWindow=nullptr;
 void refreshAim();
 GLuint stone=0;
@@ -89,6 +91,21 @@ void lamp(float x,float z,bool warm) {
     box(x+.35f,3.55f,z-.18f,.65f,.16f,.36f,{.09f,.16f,.17f});
     glDisable(GL_LIGHTING);box(x+.4f,3.53f,z-.14f,.5f,.06f,.28f,hue);glEnable(GL_LIGHTING);
     glow(x+.65f,.045f,z,2.3f,hue);
+}
+Color gearColor(int g){const Color colors[]={{.7f,.78f,.8f},{.37f,.3f,.2f},{.85f,.32f,.1f},{.15f,.5f,.48f},{.26f,.31f,.42f},{.8f,.38f,.12f},{.17f,.32f,.5f},{.43f,.32f,.2f},{.4f,.48f,.5f},{.88f,.68f,.15f},{.16f,.4f,.6f},{.65f,.46f,.2f},{.64f,.17f,.13f}};return colors[g];}
+// Shared geometry for held weapons, ground loot and inventory previews.
+void gearModel(int g){
+    Color c=gearColor(g);Color steel{.64f,.73f,.73f};int slot=gearInfo(g).slot;
+    if(slot<=RangedSlot){
+        if(g==Knife){rod(0,0,-.3f,0,0,.1f,.075f,{.12f,.19f,.2f});box(-.06f,-.025f,.1f,.12f,.05f,.48f,steel);box(-.13f,-.05f,.07f,.26f,.1f,.05f,c);}
+        if(g==Pipe){rod(0,0,-.35f,0,0,.85f,.07f,c);rod(0,0,.85f,.22f,0,.85f,.08f,steel);}
+        if(g==Axe){rod(0,0,-.3f,0,0,.95f,.055f,c);box(-.32f,-.07f,.65f,.46f,.14f,.28f,steel);box(-.34f,-.04f,.67f,.04f,.08f,.24f,{.87f,.9f,.86f});}
+        if(g==Speargun||g==HeavySpeargun){box(-.12f,-.09f,-.15f,.24f,.18f,.65f,c);rod(0,0,.35f,0,0,g==Speargun?1.f:1.25f,.04f,steel);box(-.06f,-.27f,-.05f,.12f,.22f,.15f,{.17f,.19f,.19f});
+            for(int j=0;j<(g==Speargun?1:2);++j)rod(-.15f+j*.3f,-.03f,-.1f,-.15f+j*.3f,-.03f,.4f,.09f,{.49f,.56f,.3f});}
+    }else if(slot==TopSlot){box(-.3f,0,-.18f,.6f,.6f,.36f,c);if(g==WorkJacket){for(int j=0;j<2;++j)box(-.31f,.17f+j*.26f,.19f,.62f,.07f,.025f,{.86f,.84f,.52f});}else{for(int j=0;j<3;++j)box(-.25f,.08f+j*.17f,.19f,.5f,.13f,.07f,{.09f,.17f,.23f});}}
+    else if(slot==BottomSlot){for(int j=0;j<2;++j){float xx=-.27f+j*.32f;box(xx,0,-.14f,.22f,.65f,.28f,c);if(g==ReinforcedPants)box(xx,.2f,.15f,.22f,.18f,.07f,{.17f,.23f,.26f});}}
+    else if(slot==HatSlot){ellipsoid(0,.1f,0,.32f,.18f,.3f,c);box(-.34f,.02f,-.15f,.68f,.04f,.52f,c);if(g==ScoutHelmet)box(.16f,.13f,.22f,.14f,.1f,.12f,{.3f,.85f,.76f});}
+    else {for(int j=0;j<2;++j){float xx=-.24f+j*.35f;box(xx,0,0,.22f,.16f,.32f,c);if(g==CombatGloves)box(xx,.17f,.12f,.22f,.04f,.12f,steel);}}
 }
 void itemModel(Item item,float x,float y,float z,float scale=1) {
     glPushMatrix();glTranslatef(x,y,z);glScalef(scale,scale,scale);
@@ -236,12 +253,16 @@ void diver() {
     bool melee=world.attackFx>0&&world.attackKind==AttackKind::Melee;
     glPushMatrix();glTranslatef(x,0,z);glRotatef(std::atan2(heading.x,heading.z)*180/PI,0,1,0);
     float squat=world.crouch?.22f:0;
+    int pants=world.equipped[BottomSlot];if(pants>=0){for(int j=0;j<2;++j){float xx=j?.15f:-.15f;rod(xx,.7f-squat,0,xx,.16f,(j?-phase:phase)*.15f,.125f,gearColor(pants));if(pants==ReinforcedPants)box(xx-.11f,.27f,.11f,.22f,.2f,.12f,{.2f,.27f,.29f});}}
     rod(-.15f,.7f-squat,0,-.17f,.14f,phase*.15f,.105f,{.16f,.23f,.23f});
     rod(.15f,.7f-squat,0,.17f,.14f,-phase*.15f,.105f,{.16f,.23f,.23f});
     box(-.25f,.06f,phase*.15f-.13f,.18f,.14f,.36f,{.07f,.12f,.13f});
     box(.07f,.06f,-phase*.15f-.13f,.18f,.14f,.36f,{.07f,.12f,.13f});
     glPushMatrix();glTranslatef(0,0,melee?swing*.22f:-swing*.1f);
     ellipsoid(0,1.03f-squat,0,.32f,.4f,.24f,{.5f,.43f,.26f});
+    if(world.equipped[TopSlot]>=0){glPushMatrix();glTranslatef(0,.72f-squat,0);gearModel(world.equipped[TopSlot]);glPopMatrix();}
+    if(world.equipped[HatSlot]>=0){glPushMatrix();glTranslatef(0,1.7f-squat,.02f);gearModel(world.equipped[HatSlot]);glPopMatrix();}
+    if(world.equipped[GlovesSlot]>=0)box(-.48f,.76f-squat,.12f,.2f,.19f,.25f,gearColor(world.equipped[GlovesSlot]));
     rod(-.16f,.65f-squat,-.28f,-.16f,1.32f-squat,-.28f,.13f,{.33f,.46f,.44f});
     rod(.16f,.65f-squat,-.28f,.16f,1.32f-squat,-.28f,.13f,{.33f,.46f,.44f});
     ellipsoid(0,1.52f-squat,.02f,.28f,.28f,.27f,{.64f,.55f,.33f});
@@ -253,8 +274,9 @@ void diver() {
     glRotatef(melee?sweep:0,0,1,0);
     float reach=melee?swing*.45f:-swing*.2f;
     rod(0,0,0,.08f,-.16f,.38f+reach,.10f,{.45f,.42f,.25f});
-    rod(.08f,-.16f,.25f+reach,.08f,-.16f,1.18f+reach,.055f,{.7f,.8f,.74f});
-    box(-.01f,-.24f,.4f+reach,.18f,.16f,.42f,{.19f,.31f,.32f});
+    int weapon=world.equipped[world.attackFx>0&&!melee?RangedSlot:MeleeSlot];
+    glPushMatrix();glTranslatef(.08f,-.16f,.45f+reach);if(weapon>=0)gearModel(weapon);glPopMatrix();
+    int gloves=world.equipped[GlovesSlot];if(gloves>=0)box(-.02f,-.25f,.29f+reach,.2f,.18f,.24f,gearColor(gloves));
     glPopMatrix();
     if(world.lamp){glDisable(GL_LIGHTING);ellipsoid(.17f,1.66f-squat,.22f,.07f,.06f,.07f,{.7f,1,.93f});glEnable(GL_LIGHTING);}
     glPopMatrix();glPopMatrix();
@@ -361,6 +383,7 @@ void decor() {
         if(p.kind==6){rod(p.x+p.w*.5f,0,p.z+p.d*.5f,p.x+p.w*.5f,p.h,p.z+p.d*.5f,p.w*.5f,{.28f,.38f,.34f});rod(p.x+p.w*.5f,p.h,p.z+p.d*.5f,p.x+p.w*.5f,p.h+.5f,p.z+p.d*.5f,.12f,{.4f,.28f,.16f});}
         if(p.kind==7){for(float a=0;a<std::max(p.w,p.d);a+=.4f){float xx=p.x+(p.w>p.d?a:0),zz=p.z+(p.d>p.w?a:0);rod(xx,0,zz,xx,p.h,zz,.023f,{.27f,.34f,.31f});}rod(p.x,p.h*.7f,p.z,p.x+p.w,p.h*.7f,p.z+p.d,.035f,{.27f,.34f,.31f});}
     }
+    for(const auto& drop:d.drops)if(!drop.taken){glPushMatrix();glTranslatef(drop.p.x,.28f,drop.p.z);gearModel(drop.gear);glPopMatrix();glow(drop.p.x,.05f,drop.p.z,.65f,{.65f,.52f,.2f});if(distance(drop.p,world.player)<3)label(drop.p.x,1.1f,drop.p.z,gearInfo(drop.gear).name,{.9f,.78f,.45f});}
     for(const auto& c:d.caches)if(!c.taken){itemModel(c.item,c.p.x,.05f,c.p.z);if(distance(c.p,world.player)<3)label(c.p.x-.3f,1.35f,c.p.z,itemInfo(c.item).name,{.7f,.86f,.66f});}
     int nearby=world.nearbyFurniture();if(nearby>=0){const auto& f=d.furniture[nearby];label(f.bounds.x,f.bounds.h+.45f,f.bounds.z+f.bounds.d,f.searched?"조사 완료":f.name(),{.7f,.86f,.66f});}
     Vec r=d.relay;box(r.x-.6f,0,r.z-.45f,1.2f,1.9f,.9f,{.19f,.26f,.25f});box(r.x-.45f,1,r.z+.46f,.9f,.6f,.025f,d.repaired?Color{.2f,.8f,.6f}:Color{.65f,.32f,.13f});rod(r.x,1.9f,r.z,r.x,5,r.z,.055f,{.4f,.47f,.43f});rod(r.x-1,4,r.z,r.x+1,4,r.z,.04f,{.35f,.44f,.43f});label(r.x-.7f,2.3f,r.z,d.repaired?"중계기 가동 중":"신호 중계기",{.7f,.8f,.68f});
@@ -378,17 +401,47 @@ void water() {
 }
 void rect(float x,float y,float w,float h,Color c,float alpha=1) {color(c,alpha);glBegin(GL_QUADS);glVertex2f(x,y);glVertex2f(x+w,y);glVertex2f(x+w,y+h);glVertex2f(x,y+h);glEnd();}
 void text(float x,float y,const std::string& s,Color c={.78f,.86f,.84f},void* font=GLUT_BITMAP_HELVETICA_12) {color(c);glRasterPos2f(x,y);drawUnicode(s,font==GLUT_BITMAP_HELVETICA_18);}
-void itemPreview(Item item,int x,int y,int size) {
+void itemPreview(Item item,int x,int y,int size,int gear=-1) {
     glPushAttrib(GL_ALL_ATTRIB_BITS);
     glViewport(x,height-y-size,size,size);glEnable(GL_SCISSOR_TEST);glScissor(x,height-y-size,size,size);
     glDepthMask(GL_TRUE);glClear(GL_DEPTH_BUFFER_BIT);glEnable(GL_DEPTH_TEST);glEnable(GL_LIGHTING);glEnable(GL_LIGHT0);glEnable(GL_NORMALIZE);
     glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glOrtho(-.85,.85,-.65,1.05,-10,10);
     glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();glRotatef(24,1,0,0);glRotatef(-32,0,1,0);
     GLfloat light[]={-3,5,5,0};glLightfv(GL_LIGHT0,GL_POSITION,light);
-    glBindTexture(GL_TEXTURE_2D,stone);itemModel(item,0,-.1f,0);
+    glBindTexture(GL_TEXTURE_2D,stone);if(gear>=0)gearModel(gear);else itemModel(item,0,-.1f,0);
     glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);glPopAttrib();
 }
+void equipmentLayout(float& x,float& y,float& w,float& h,int& rows){w=std::min(1000.f,width-24.f);h=std::min(660.f,height-24.f);x=(width-w)*.5f;y=(height-h)*.5f;rows=std::max(3,int((h-170)/48));}
+void equipmentInventory(){
+    float x,y,w,h;int rows;equipmentLayout(x,y,w,h,rows);float split=w*.55f;
+    gearScroll=std::max(0,std::min(GearCount-rows,gearScroll));
+    rect(x,y,w,h,{.025f,.075f,.09f},.99f);text(x+20,y+30,"장비 가방 / G 물자 / Tab 닫기",{.75f,.9f,.83f});
+    text(x+20,y+56,"클릭: 장착   휠: 목록 이동   오른쪽 부위 클릭: 해제",{.62f,.76f,.7f});
+    for(int row=0;row<rows&&gearScroll+row<GearCount;++row){int g=gearScroll+row;float yy=y+72+row*48;
+        bool hover=mouseKnown&&mouseX>=x+12&&mouseX<x+split-8&&mouseY>=yy&&mouseY<yy+46;
+        if(hover)gearSelected=g;
+        rect(x+12,yy,split-20,46,hover?Color{.09f,.24f,.25f}:Color{.035f,.11f,.13f});
+        itemPreview(Air,int(x+18),int(yy+2),42,g);
+        text(x+66,yy+20,gearInfo(g).name,world.gearBag[g]?Color{.85f,.88f,.8f}:Color{.4f,.49f,.48f});
+        text(x+66,yy+39,std::string(slotName(gearInfo(g).slot))+" / "+std::to_string(world.gearBag[g])+"개"+(world.equipped[gearInfo(g).slot]==g?" / 장착 중":""),{.63f,.72f,.62f});
+    }
+    text(x+split-135,y+30,std::to_string(gearScroll+1)+" ~ "+std::to_string(std::min(int(GearCount),gearScroll+rows))+" / "+std::to_string(GearCount),{.64f,.77f,.68f});
+    float rx=x+split+8;
+    text(rx,y+89,"현재 장비 / 클릭하면 해제",{.84f,.78f,.5f});
+    for(int slot=0;slot<SlotCount;++slot){float yy=y+104+slot*34;int g=world.equipped[slot];rect(rx,yy,w-split-22,31,{.055f,.15f,.17f});text(rx+8,yy+22,std::string(slotName(slot))+": "+(g>=0?gearInfo(g).name:"미착용"));}
+    text(rx,y+334,"근접 "+std::to_string(world.damage(false))+" / 원거리 "+std::to_string(world.equipped[RangedSlot]<0?0:world.damage(true)));
+    text(rx,y+357,"피해 감소 "+std::to_string(world.defense())+"% / 공격 +"+std::to_string(world.attackBonus()),{.7f,.85f,.64f});
+    const auto& info=gearInfo(gearSelected);float yy=y+h-88;
+    rect(x+12,yy,w-24,76,{.015f,.055f,.07f});text(x+22,yy+23,std::string(info.name)+" / "+info.description);
+    text(x+22,yy+47,"무기 공격력 "+std::to_string(info.damage)+" / 피해 감소 +"+std::to_string(info.defense)+"% / 공격력 +"+std::to_string(info.bonus),{.88f,.78f,.48f});
+    text(x+22,yy+68,"장착은 보유한 장비만 가능 / 같은 부위 교체 시 기존 장비는 가방에 보관",{.57f,.72f,.68f});
+}
+void equipmentClick(int mx,int my){float x,y,w,h;int rows;equipmentLayout(x,y,w,h,rows);float split=w*.55f;
+    if(mx>=x+12&&mx<x+split-8&&my>=y+72&&my<y+72+rows*48){int g=gearScroll+int((my-y-72)/48);if(g<GearCount){gearSelected=g;world.equip(g);}return;}
+    if(mx>=x+split+8&&mx<x+w-14&&my>=y+104&&my<y+104+SlotCount*34)world.unequip(int((my-y-104)/34));
+}
 void inventory() {
+    if(equipmentPanel){equipmentInventory();return;}
     float x=width*.5f-310,y=height*.5f-230;
     rect(x,y,620,460,{.025f,.075f,.09f},.98f);text(x+25,y+38,"탐사 가방",{.75f,.9f,.83f},GLUT_BITMAP_HELVETICA_18);
     text(x+25,y+62,"항목에 마우스를 올리면 기능과 사용법을 확인할 수 있습니다.",{.48f,.7f,.67f});
@@ -402,7 +455,7 @@ void inventory() {
         text(x+330,row+29,i<4?std::to_string(i+1)+" 키로 사용":"재료 / 탄약",{.49f,.68f,.65f});
         text(x+525,row+29,std::to_string(world.bag[i])+"개",world.bag[i]>0?Color{.82f,.77f,.47f}:Color{.4f,.49f,.48f});
     }
-    text(x+25,y+407,"1~4 사용 / Tab 닫기 / 게임 일시 정지 중");
+    text(x+25,y+407,"G 장비 가방 / 1~4 사용 / Tab 닫기 / 일시 정지 중");
     text(x+25,y+435,"실내 물자는 선반·서랍장·옷장·냉장고를 E로 조사하세요.",{.49f,.68f,.65f});
     if(hovered>=0){const auto& info=itemInfo(static_cast<Item>(hovered));
         float tx=std::max(8.f,std::min(width-448.f,mouseX+18.f));float ty=std::max(8.f,std::min(height-142.f,mouseY+20.f));
@@ -513,6 +566,7 @@ void key(unsigned char k,int,int) {
     if(k==27){world.mode=world.mode==Mode::Playing?Mode::Paused:Mode::Playing;std::fill(held,held+256,false);return;}
     if(world.mode==Mode::Paused){if(k=='t')world.mode=Mode::Title;return;}
     if(k=='\t'){world.mode=world.mode==Mode::Inventory?Mode::Playing:Mode::Inventory;return;}
+    if(k=='g'&&world.mode==Mode::Inventory){equipmentPanel=!equipmentPanel;return;}
     if(k=='m'){world.mode=world.mode==Mode::Map?Mode::Playing:Mode::Map;return;}
     if(k>='1'&&k<='4')world.consume(static_cast<Item>(k-'1'));
     if(world.mode!=Mode::Playing)return;
@@ -531,8 +585,8 @@ void refreshAim() {
     world.aimAt({cameraX+(sum+diff)*.5f,cameraZ+(sum-diff)*.5f});
 }
 void aim(int x,int y){if(capture)return;mouseX=x;mouseY=y;mouseKnown=true;}
-void mouse(int button,int state,int x,int y){aim(x,y);refreshAim();if(button==GLUT_LEFT_BUTTON&&state==GLUT_DOWN&&!showHelp)world.attack(true);}
-void wheel(int,int dir,int,int){zoom=std::max(9.f,std::min(38.f,zoom-dir));}
+void mouse(int button,int state,int x,int y){aim(x,y);if(world.mode==Mode::Inventory&&equipmentPanel&&button==GLUT_LEFT_BUTTON&&state==GLUT_DOWN){equipmentClick(x,y);return;}refreshAim();if(button==GLUT_LEFT_BUTTON&&state==GLUT_DOWN&&!showHelp)world.attack(true);}
+void wheel(int,int dir,int,int){if(world.mode==Mode::Inventory&&equipmentPanel){gearScroll-=dir;float x,y,w,h;int rows;equipmentLayout(x,y,w,h,rows);gearScroll=std::max(0,std::min(GearCount-rows,gearScroll));return;}zoom=std::max(9.f,std::min(38.f,zoom-dir));}
 void reshape(int w,int h){width=std::max(640,w);height=std::max(480,h);glViewport(0,0,w,h);}
 void makeTexture() {
     unsigned char pixels[64*64*3];unsigned int seed=42;
@@ -542,9 +596,23 @@ void makeTexture() {
 }
 int RunSurvivalGame(int argc,char** argv) {
     if(argc>1&&std::string(argv[1])=="--smoke-test")return abyss::RunTests();
+    if(argc>1&&std::string(argv[1])=="--equipment-ui-test"){
+        int failures=0;auto check=[&](bool ok,const char* name){std::cout<<(ok?"PASS ":"FAIL ")<<name<<"\n";if(!ok)++failures;};
+        for(int small=0;small<2;++small){width=small?640:1440;height=small?480:900;world.reset();world.mode=Mode::Playing;equipmentPanel=false;gearScroll=0;key('\t',0,0);key('g',0,0);
+            check(world.mode==Mode::Inventory&&equipmentPanel,"Tab and G open equipment panel");
+            world.gearBag[Axe]=1;world.gearBag[CombatGloves]=1;float x,y,w,h;int rows;equipmentLayout(x,y,w,h,rows);
+            mouse(GLUT_LEFT_BUTTON,GLUT_DOWN,int(x+100),int(y+72+2*48+20));check(world.equipped[MeleeSlot]==Axe&&world.bag[Harpoon]==8,"inventory click equips without firing");
+            float beforeZoom=zoom;for(int i=0;i<30;++i)wheel(0,-1,0,0);
+            mouse(GLUT_LEFT_BUTTON,GLUT_DOWN,int(x+100),int(y+72+(GearCount-1-gearScroll)*48+20));
+            check(world.equipped[GlovesSlot]==CombatGloves&&zoom==beforeZoom,"scroll reaches final gear without camera zoom");
+            mouse(GLUT_LEFT_BUTTON,GLUT_DOWN,int(x+w*.55f+25),int(y+104+GlovesSlot*34+15));
+            check(world.equipped[GlovesSlot]==-1&&world.gearBag[CombatGloves]==1,"slot click removes only selected equipment");
+            key('g',0,0);check(!equipmentPanel&&world.mode==Mode::Inventory,"G returns to supply inventory");
+        }return failures?1:0;
+    }
     std::string option=argc>1?argv[1]:"";
     bool tooltipCapture=option.size()==19&&option.compare(0,18,"--capture-tooltip-")==0&&option[18]>='0'&&option[18]<='5';
-    capture=option=="--capture-gameplay"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
+    capture=option=="--capture-gameplay"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||option=="--capture-equipment"||option=="--capture-equipped"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
     captureDistrict=argc>1&&std::string(argv[1])=="--capture-stage-two"?1:0;
     world.reset();if(capture){world.mode=Mode::Playing;world.district=captureDistrict;world.player={43,23};cameraX=43;cameraZ=35;zoom=36;}
     if(option=="--capture-interior"||option=="--capture-search"){world.player={15,13};cameraX=15;cameraZ=10;zoom=10;
@@ -553,6 +621,7 @@ int RunSurvivalGame(int argc,char** argv) {
     if(option=="--capture-melee"||option=="--capture-harpoon"){
         world.player={37,20};cameraX=37;cameraZ=20;world.facing={1,0};world.attack(option=="--capture-harpoon");world.attackFx=world.attackDuration*.55f;zoom=11;
     }
+    if(option=="--capture-equipment"||option=="--capture-equipped"){world.gearBag.fill(1);world.equipped={{Axe,HeavySpeargun,WorkJacket,ReinforcedPants,ScoutHelmet,CombatGloves}};world.player={37,20};cameraX=37;cameraZ=20;zoom=7;world.districts[0].creatures.clear();if(option=="--capture-equipment"){world.mode=Mode::Inventory;equipmentPanel=true;}}
     if(option=="--capture-monsters"){
         auto& creatures=world.districts[0].creatures;creatures.clear();
         for(int kind=0;kind<2;++kind)for(int v=0;v<4;++v){Vec p{37.f+v*2.f,18.5f+kind*2.5f};creatures.push_back({p,p,p,75,0,0,kind,v});}

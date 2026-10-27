@@ -54,6 +54,8 @@ void furnish(District& d,int house,int area) {
         if(n==2)storage=FurnitureKind::Wardrobe;
         if(n==3){storage=FurnitureKind::Drawers;if(b.type==BuildingKind::Lab)loot={{Battery,1}};if(b.type==BuildingKind::Workshop)loot={{Harpoon,6}};}
         add(storage,x,z,1.3f,.7f,storage==FurnitureKind::Drawers?.9f:1.85f,{x+.65f,z+1.5f},loot);
+        if(n==2&&house>0)d.furniture.back().equipment.push_back(WorkJacket+(house+area)%8);
+        if(n==3&&b.type==BuildingKind::Workshop)d.furniture.back().equipment.push_back((house+area)%5);
         if(b.type==BuildingKind::Utility){add(FurnitureKind::Tank,r.x+r.w-1.2f,r.z+r.d-1.3f,.8f,.8f,1.8f,{});continue;}
         float px=r.x+.35f,pz=r.z+r.d-2.25f;
         FurnitureKind main=FurnitureKind::Table;
@@ -84,6 +86,29 @@ const ItemInfo& itemInfo(Item item) {
         {"작살","원거리 무기의 탄약입니다. 명중 피해 85.","마우스 왼쪽 클릭 / 발사당 1개 소모"}};
     return info[static_cast<int>(item)];
 }
+const GearInfo& gearInfo(int gear) {
+    static const GearInfo data[]={
+        {"잠수 칼",MeleeSlot,28,0,0,"짧은 은색 칼날 / 근접 무기"},
+        {"강철 파이프",MeleeSlot,40,0,0,"녹슨 긴 강철봉 / 근접 무기"},
+        {"구조 도끼",MeleeSlot,62,0,0,"주황 손잡이와 넓은 도끼날 / 근접 무기"},
+        {"작살총",RangedSlot,85,0,0,"청록색 압축식 총 / 작살 1개 소모"},
+        {"중형 작살총",RangedSlot,115,0,0,"이중 압력통과 긴 총열 / 작살 1개 소모"},
+        {"구조 작업복",TopSlot,0,6,2,"주황 반사띠 상의"},
+        {"방호 조끼",TopSlot,0,16,0,"푸른 장갑판 상의"},
+        {"작업 바지",BottomSlot,0,4,3,"갈색 작업용 하의"},
+        {"보강 바지",BottomSlot,0,10,0,"회색 무릎 보호대 하의"},
+        {"안전모",HatSlot,0,7,0,"노란 안전모 / 잠수 헬멧 위에 착용"},
+        {"정찰 헬멧",HatSlot,0,3,5,"푸른 조준 장치 헬멧"},
+        {"작업 장갑",GlovesSlot,0,3,3,"황갈색 보호 장갑"},
+        {"전투 장갑",GlovesSlot,0,5,8,"붉은 손등 보호구"}};
+    return data[gear];
+}
+const char* slotName(int slot){static const char* names[]={"근접 무기","원거리 무기","상의","하의","모자","장갑"};return names[slot];}
+int World::defense() const {int sum=0;for(int g:equipped)if(g>=0)sum+=gearInfo(g).defense;return std::min(70,sum);}
+int World::attackBonus() const {int sum=0;for(int g:equipped)if(g>=0)sum+=gearInfo(g).bonus;return sum;}
+int World::damage(bool ranged) const {int g=equipped[ranged?RangedSlot:MeleeSlot];return (g>=0?gearInfo(g).damage:(ranged?0:18))+attackBonus();}
+void World::equip(int gear){if((mode!=Mode::Inventory&&mode!=Mode::Playing)||gear<0||gear>=GearCount||gearBag[gear]<=0)return;equipped[gearInfo(gear).slot]=gear;say(std::string("장착: ")+gearInfo(gear).name);}
+void World::unequip(int slot){if((mode!=Mode::Inventory&&mode!=Mode::Playing)||slot<0||slot>=SlotCount)return;equipped[slot]=-1;say("장비를 해제했습니다. 가방에 보관됩니다.");}
 bool Furniture::searchable() const {return kind==FurnitureKind::Shelf||kind==FurnitureKind::Drawers||kind==FurnitureKind::Wardrobe||kind==FurnitureKind::Fridge;}
 const char* Furniture::name() const {
     switch(kind){case FurnitureKind::Shelf:return "선반";case FurnitureKind::Drawers:return "서랍장";case FurnitureKind::Wardrobe:return "옷장";case FurnitureKind::Fridge:return "냉장고";default:return "가구";}
@@ -92,7 +117,7 @@ float distance(Vec a, Vec b) { return std::hypot(a.x-b.x,a.z-b.z); }
 void World::say(const std::string& s) { message=s; messageTime=4; }
 void World::reset() {
     *this = World{};
-    bag = {{2,2,1,1,2,8}};
+    bag = {{2,2,1,1,2,8}};gearBag[Pipe]=gearBag[Speargun]=1;
     const char* names[]={"01 / 침수 거주구","02 / 소금 시장","03 / 옛 산업시설"};
     const char* subtitles[]={"네레이드 정착촌 / 수심 1,100m","버려진 상업구 / 수심 1,240m","압력 발전소 / 수심 1,480m"};
     for(int i=0;i<3;++i) {
@@ -113,6 +138,7 @@ void World::reset() {
         building(d,29,75,8,6,2.6f,"변전 부속동",i,BuildingKind::Utility);
         building(d,52,75,10,6,2.8f,"정비 창고",i,BuildingKind::Utility);
         for(int house=0;house<static_cast<int>(d.buildings.size());++house)furnish(d,house,i);
+        d.drops={{{12,22},Knife},{{14,22},WorkJacket}};
         d.props={{30,25,3.5f,1.5f,1.5f,5},{54,46,4,1.7f,1.6f,5},{4,34,1.5f,2,2,6},{4,37,1.5f,2,2,6},
             {64,60,1.3f,1.3f,1,4},{24,58,1,2,1.2f,4},{67,73,8,.25f,1.3f,7},{4,57,.25f,10,1.3f,7}};
         for(const auto& prop:d.props)d.walls.push_back(prop);
@@ -154,6 +180,7 @@ std::string World::prompt() const {
     if(district<2&&distance(player,EAST)<2)return "E / 다음 구역으로 이동";
     const auto& d=districts[district];
     if(distance(player,d.relay)<2)return d.repaired?"중계기 가동 중":"E / 중계기 수리 [고철 3개]";
+    for(const auto& drop:d.drops)if(!drop.taken&&distance(player,drop.p)<1.7f&&visible(player,drop.p))return std::string("E / 장비 줍기: ")+gearInfo(drop.gear).name;
     int nearby=nearbyFurniture();
     if(nearby>=0){const auto& f=d.furniture[nearby];return std::string(f.searched?"조사 완료 / ":"E / 조사하기: ")+f.name();}
     for(const auto& c:d.caches)if(!c.taken&&distance(player,c.p)<1.7f&&visible(player,c.p))return std::string("E / 줍기: ")+itemInfo(c.item).name;
@@ -173,14 +200,16 @@ void World::interact() {
         if(bag[Scrap]<3){say("고철 3개가 필요합니다. 실내 수납 가구와 거리의 잔해를 조사하세요.");return;}
         bag[Scrap]-=3;d.repaired=true;say("중계기 복구 완료. 3곳을 모두 수리하고 대피소에서 구조를 요청하세요.");return;
     }
+    for(auto& drop:d.drops)if(!drop.taken&&distance(player,drop.p)<1.7f&&visible(player,drop.p)){++gearBag[drop.gear];drop.taken=true;say(std::string("장비 획득: ")+gearInfo(drop.gear).name+" / Tab에서 장착");return;}
     int nearby=nearbyFurniture();
     if(nearby>=0){auto& f=d.furniture[nearby];
         if(f.searched){say(std::string(f.name())+": 이미 조사한 곳입니다.");return;}
         f.searched=true;noise=2;
-        if(f.contents.empty()){say(std::string(f.name())+": 쓸 만한 물자가 없습니다.");return;}
+        if(f.contents.empty()&&f.equipment.empty()){say(std::string(f.name())+": 쓸 만한 물자가 없습니다.");return;}
         std::string result=std::string(f.name())+"에서 발견: ";
         for(const auto& loot:f.contents){bag[loot.item]+=loot.count;result+=std::string(itemInfo(loot.item).name)+" "+std::to_string(loot.count)+"개  ";}
-        f.contents.clear();say(result);return;
+        for(int gear:f.equipment){++gearBag[gear];result+=std::string(gearInfo(gear).name)+" / Tab 장착  ";}
+        f.equipment.clear();f.contents.clear();say(result);return;
     }
     for(auto& c:d.caches)if(!c.taken&&distance(player,c.p)<1.7f&&visible(player,c.p)) {
         bag[c.item]+=c.count;c.taken=true;noise=2;say(std::string("획득: ")+itemInfo(c.item).name+" "+std::to_string(c.count)+"개");return;
@@ -204,6 +233,7 @@ void World::aimAt(Vec target) {
 }
 void World::attack(bool ranged) {
     if(mode!=Mode::Playing||cooldown>0)return;
+    if(ranged&&equipped[RangedSlot]<0){say("원거리 무기를 먼저 장착하세요.");return;}
     if(ranged&&bag[Harpoon]<=0){say("작살이 없습니다. 스페이스 키로 근접 공격하세요.");return;}
     if(!ranged&&stamina<18){say("공격할 기력이 부족합니다. 잠시 쉬세요.");return;}
     if(ranged)--bag[Harpoon];else stamina-=18;
@@ -231,7 +261,7 @@ void World::attack(bool ranged) {
     // Capture the actual strike/shot endpoint once; effects do not follow later movement or aim.
     attackEnd=attackOrigin;
     for(float step=.1f;step<=nearest;step+=.1f){Vec p{player.x+facing.x*step,player.z+facing.z*step};if(blocked(district,p,.02f))break;attackEnd=p;}
-    if(hit){attackHit=true;attackEnd=hit->p;hit->health-=ranged?85.f:40.f;hit->memory=5;hit->target=player;if(hit->health<=0){++kills;say("괴물을 처치했습니다.");}}
+    if(hit){attackHit=true;attackEnd=hit->p;hit->health-=static_cast<float>(damage(ranged));hit->memory=5;hit->target=player;if(hit->health<=0){++kills;districts[district].drops.push_back({hit->p,(kills-1+district*5)%GearCount});say("괴물 처치 / 떨어진 장비를 E로 주우세요.");}}
 }
 void World::update(float dt, Vec input, bool run) {
     if(mode!=Mode::Playing)return;
@@ -268,7 +298,7 @@ void World::update(float dt, Vec input, bool run) {
             // Local wall following avoids freezing against corners while chasing a sound.
             if(distance(before,c.p)<step*.2f)move(c.p,{-v.z,v.x},.3f);
         }
-        if(!safe&&d<1.1f&&c.bite<=0&&visible(c.p,player)){health=clamp(health-(c.kind==0?9.f:15.f));c.bite=1.3f;hurt=.3f;}
+        if(!safe&&d<1.1f&&c.bite<=0&&visible(c.p,player)){health=clamp(health-(c.kind==0?9.f:15.f)*(1-defense()/100.f));c.bite=1.3f;hurt=.3f;}
     }
     if(health<=0)mode=Mode::Dead;
 }
@@ -363,6 +393,33 @@ int RunTests() {
     for(const auto& area:w.districts){bool seen[2][4]={};for(const auto& c:area.creatures)seen[c.kind][c.variant]=true;
         for(int kind=0;kind<2;++kind)for(int v=0;v<4;++v)variations=variations&&seen[kind][v];}
     check(variations,"both creature families spawn all four stable variants");
+    w.reset();w.mode=Mode::Inventory;
+    w.equip(Axe);check(w.equipped[MeleeSlot]==Pipe,"unowned gear cannot be equipped");
+    w.gearBag.fill(1);w.equip(Axe);w.equip(HeavySpeargun);
+    check(w.damage(false)==62&&w.damage(true)==115,"weapons have independent damage and slots");
+    w.equip(ArmorVest);w.equip(ReinforcedPants);w.equip(ScoutHelmet);w.equip(CombatGloves);
+    check(w.defense()==34&&w.attackBonus()==13&&w.damage(false)==75,"clothing bonuses stack across four slots");
+    w.equip(WorkJacket);check(w.equipped[TopSlot]==WorkJacket&&w.gearBag[ArmorVest]==1&&w.defense()==24,"slot replacement retains previous gear without stacking");
+    w.unequip(HatSlot);check(w.equipped[TopSlot]==WorkJacket&&w.equipped[HatSlot]==-1&&w.attackBonus()==10,"individual clothing slots can be unequipped");
+    w.unequip(MeleeSlot);check(w.damage(false)==28,"unequipped melee uses fists plus clothing bonus");
+    w.unequip(RangedSlot);w.mode=Mode::Playing;int ammo=w.bag[Harpoon];w.attack(true);
+    check(w.bag[Harpoon]==ammo&&w.attackFx==0,"no ranged weapon prevents firing and ammo use");
+    w.reset();w.mode=Mode::Playing;w.player={12,22};w.interact();w.interact();
+    check(w.gearBag[Knife]==1&&w.districts[0].drops[0].taken,"ground equipment pickup cannot duplicate");
+    w.equip(Knife);w.player={WORLD_SIZE-1.6f,21};w.interact();w.player={1.6f,21};w.interact();
+    check(w.equipped[MeleeSlot]==Knife&&w.gearBag[Knife]==1&&w.districts[0].drops[0].taken,"equipment and pickup state survive district travel");
+    w.reset();w.mode=Mode::Playing;auto& locker=storage(FurnitureKind::Wardrobe,1);int foundGear=locker.equipment[0];
+    w.player=locker.access;w.interact();w.interact();check(w.gearBag[foundGear]==1&&locker.equipment.empty(),"furniture equipment loot transfers only once");
+    w.reset();w.mode=Mode::Playing;w.player={20,21};w.facing={1,0};w.gearBag[Axe]=1;w.equip(Axe);
+    w.districts[0].creatures={{{22,21},{22,21},{22,21},100,0,0,0}};w.attack(false);
+    check(w.districts[0].creatures[0].health==38,"equipped weapon damage is applied to combat");
+    w.cooldown=0;w.attack(false);size_t drops=w.districts[0].drops.size();w.cooldown=0;w.attack(false);
+    check(drops==3&&w.districts[0].drops.size()==drops&&w.kills==1,"killing drops one equipment item and corpses cannot duplicate it");
+    w.player={22,21};w.interact();check(w.gearBag[Knife]==1,"monster equipment drop can be picked up");
+    w.reset();w.mode=Mode::Playing;w.player={20,21};w.gearBag[ArmorVest]=1;w.equip(ArmorVest);
+    w.districts[0].creatures={{{20.8f,21},{20.8f,21},{20.8f,21},75,0,0,0}};w.update(.01f,{0,0},false);
+    check(std::abs(w.health-(100-9*.84f))<.001f,"clothing defense reduces actual monster damage");
+    w.reset();check(w.gearBag[Axe]==0&&w.equipped[TopSlot]==-1&&w.equipped[MeleeSlot]==Pipe,"new game resets gear and restores starter weapons");
     // Flood-fill the actual collision map: every supply, relay and exit must be reachable on foot.
     for(int area=0;area<3;++area) {
         constexpr int GRID=WORLD_SIZE*2;bool visited[GRID][GRID]={};std::queue<std::pair<int,int>> queue;
