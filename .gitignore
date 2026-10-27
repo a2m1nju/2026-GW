@@ -16,3 +16,22 @@
 /SimpleGame/Release/
 /SimpleGame/survival_preview.bmp
 
+# Generated previews and per-user Visual Studio settings
+/SimpleGame/prototype_preview.bmp
+/SimpleGame/prototype_preview.ppm
+*.vcxproj.user
+*.ipdb
+*.iobj
+*.recipe
+*.tmp
+
+# Local build outputs (keep the runtime dependencies needed by this project)
+/Debug/*
+!/Debug/*.dll
+/Release/*
+!/Release/*.dll
+/x64/Debug/*
+!/x64/Debug/*.dll
+/x64/Release/*
+!/x64/Release/*.dll
+
