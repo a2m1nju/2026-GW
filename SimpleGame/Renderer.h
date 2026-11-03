@@ -5,7 +5,7 @@
 #include <fstream>
 #include <iostream>
 
-#include "Dependencies\glew.h"
+#include <GL/glew.h>
 
 class Renderer
 {

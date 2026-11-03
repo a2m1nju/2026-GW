@@ -1,8 +1,6 @@
 #pragma once
 
-// Public application interface. GLUT requires free-function callbacks, so the
-// callbacks live here while their implementation and all game state stay in
-// Game.cpp.
+// Legacy prototype entry point and input handlers. Window lifecycle uses GLFW.
 int RunGame(int argc, char** argv);
 
 void RenderScene();

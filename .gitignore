@@ -27,11 +27,16 @@
 
 # Local build outputs (keep the runtime dependencies needed by this project)
 /Debug/*
-!/Debug/*.dll
-/Release/*
-!/Release/*.dll
-/x64/Debug/*
-!/x64/Debug/*.dll
-/x64/Release/*
-!/x64/Release/*.dll
 
+/Release/*
+
+/x64/Debug/*
+
+/x64/Release/*
+
+
+
+# GLFW migration/build verification artifacts
+/.migration/
+/build/
+/survival_preview.bmp

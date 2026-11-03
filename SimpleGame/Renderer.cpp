@@ -6,7 +6,7 @@ Renderer::Renderer(int windowSizeX, int windowSizeY)
     Initialize(windowSizeX, windowSizeY);
 }
 
-Renderer::~Renderer() {}
+Renderer::~Renderer() { if(m_VBORect)glDeleteBuffers(1,&m_VBORect); if(m_SolidRectShader)glDeleteProgram(m_SolidRectShader); }
 
 void Renderer::Initialize(int windowSizeX, int windowSizeY)
 {

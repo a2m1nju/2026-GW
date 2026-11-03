@@ -83,4 +83,12 @@
       <Filter>소스 파일\Shaders</Filter>
     </None>
   </ItemGroup>
+<ItemGroup>
+    <ClCompile Include="GlfwRuntime.cpp"><Filter>소스 파일</Filter></ClCompile>
+    <ClInclude Include="GlfwRuntime.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClCompile Include="PrimitiveMeshes.cpp"><Filter>소스 파일</Filter></ClCompile>
+    <ClInclude Include="PrimitiveMeshes.h"><Filter>헤더 파일</Filter></ClInclude>
+    <ClCompile Include="BitmapText.cpp"><Filter>소스 파일</Filter></ClCompile>
+    <ClInclude Include="BitmapText.h"><Filter>헤더 파일</Filter></ClInclude>
+  </ItemGroup>
 </Project>

@@ -1,7 +1,7 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "SurvivalWorld.h"
-#include "Dependencies/glew.h"
-#include "Dependencies/freeglut.h"
+#include "GlfwRuntime.h"
+#include "PrimitiveMeshes.h"
 #include <windows.h>
 #include <winhttp.h>
 #include <algorithm>
@@ -18,21 +18,36 @@
 namespace {
 using namespace abyss;
 World world;
-int width=1440,height=900,lastTick=0,frames=0;
+int width=1440,height=900,frames=0;
+double lastTick=0;
 float cameraX=9,cameraZ=20,zoom=17,ambientTime=0,monitorTimer=0;
 bool held[256]={},arrows[4]={},capture=false,showHelp=false;
 int captureDistrict=0;
+bool benchmark=false;
+std::vector<double> benchmarkTimes;
+std::chrono::steady_clock::time_point benchmarkStart;
+void benchmarkBegin(){if(benchmark)benchmarkStart=std::chrono::steady_clock::now();}
+void benchmarkEnd(){
+    if(!benchmark)return;
+    glFinish();
+    double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-benchmarkStart).count();
+    if(frames>60)benchmarkTimes.push_back(ms);
+    if(frames==360){std::sort(benchmarkTimes.begin(),benchmarkTimes.end());double sum=0;for(double t:benchmarkTimes)sum+=t;
+        GLint samples=0;glGetIntegerv(GL_SAMPLES,&samples);
+        std::cout<<"[BENCHMARK] frames="<<benchmarkTimes.size()<<" mean_ms="<<sum/benchmarkTimes.size()<<" median_ms="<<benchmarkTimes[benchmarkTimes.size()/2]<<" p95_ms="<<benchmarkTimes[benchmarkTimes.size()*95/100]<<" samples="<<samples<<" renderer="<<glGetString(GL_RENDERER)<<"\n";
+    }
+}
 int mouseX=0,mouseY=0;
 bool mouseKnown=false;
 bool equipmentPanel=false;int gearScroll=0,gearSelected=Pipe;
 int draggedGear=-1,draggedSlot=-1;bool captureDrag=false;
-HWND gameWindow=nullptr;
+GLFWwindow* gameWindow=nullptr;
 void refreshAim();
 GLuint stone=0;
 GLuint groundLists[3]={};
 HFONT koreanFonts[2]={};
 std::map<unsigned int,GLuint> glyphs;
-// GLUT's built-in bitmap fonts cannot render Hangul. Cache Windows Unicode glyphs instead.
+// Cache Windows Unicode glyphs, including Hangul, in the current GL context.
 void drawUnicode(const std::string& utf8,bool large=false) {
     int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,utf8.data(),static_cast<int>(utf8.size()),nullptr,0);
     if(count<=0)return;
@@ -48,6 +63,7 @@ void drawUnicode(const std::string& utf8,bool large=false) {
     SelectObject(dc,old);
 }
 void releaseGraphics() {
+    primitives::Release();if(stone)glDeleteTextures(1,&stone);stone=0;
     for(auto& list:groundLists){if(list)glDeleteLists(list,1);list=0;}
     for(const auto& glyph:glyphs)glDeleteLists(glyph.second,1);glyphs.clear();
     for(auto& font:koreanFonts){if(font)DeleteObject(font);font=nullptr;}
@@ -67,13 +83,13 @@ void box(float x,float y,float z,float w,float h,float d,Color c) {
     glEnd();
 }
 void ellipsoid(float x,float y,float z,float sx,float sy,float sz,Color c) {
-    glDisable(GL_TEXTURE_2D);color(c);glPushMatrix();glTranslatef(x,y,z);glScalef(sx,sy,sz);glutSolidSphere(1,14,9);glPopMatrix();glEnable(GL_TEXTURE_2D);
+    glDisable(GL_TEXTURE_2D);color(c);glPushMatrix();glTranslatef(x,y,z);glScalef(sx,sy,sz);primitives::Sphere();glPopMatrix();glEnable(GL_TEXTURE_2D);
 }
 void rod(float x,float y,float z,float xx,float yy,float zz,float radius,Color c) {
     float dx=xx-x,dy=yy-y,dz=zz-z,len=std::sqrt(dx*dx+dy*dy+dz*dz);if(len<.001f)return;
     glDisable(GL_TEXTURE_2D);color(c);glPushMatrix();glTranslatef(x,y,z);
     glRotatef(std::acos(std::max(-1.f,std::min(1.f,dz/len)))*180/PI,-dy,dx,0);
-    glutSolidCylinder(radius,len,8,1);glPopMatrix();glEnable(GL_TEXTURE_2D);
+    primitives::Cylinder(radius,len);glPopMatrix();glEnable(GL_TEXTURE_2D);
 }
 void glow(float x,float y,float z,float radius,Color c) {
     glDisable(GL_LIGHTING);glDisable(GL_TEXTURE_2D);glDepthMask(GL_FALSE);glEnable(GL_BLEND);
@@ -129,7 +145,7 @@ void itemModel(Item item,float x,float y,float z,float scale=1) {
         rod(-.35f,.24f,.23f,.25f,.24f,-.15f,.065f,{.63f,.58f,.4f});rod(.25f,.24f,-.15f,.35f,.5f,-.15f,.065f,{.63f,.58f,.4f});break;
     case Harpoon:
         for(int i=0;i<3;++i){float xx=-.16f+i*.16f;rod(xx,.08f,-.48f,xx,.18f,.52f,.026f,{.65f,.78f,.79f});
-            glDisable(GL_TEXTURE_2D);color({.8f,.85f,.83f});glPushMatrix();glTranslatef(xx,.18f,.52f);glutSolidCone(.075f,.24f,8,1);glPopMatrix();glEnable(GL_TEXTURE_2D);}
+            glDisable(GL_TEXTURE_2D);color({.8f,.85f,.83f});glPushMatrix();glTranslatef(xx,.18f,.52f);primitives::Cone(.075f,.24f);glPopMatrix();glEnable(GL_TEXTURE_2D);}
         box(-.25f,.07f,-.08f,.5f,.13f,.09f,{.45f,.31f,.18f});break;
     default:break;
     }
@@ -409,7 +425,7 @@ void water() {
     glDepthMask(GL_TRUE);glEnable(GL_TEXTURE_2D);glEnable(GL_LIGHTING);
 }
 void rect(float x,float y,float w,float h,Color c,float alpha=1) {color(c,alpha);glBegin(GL_QUADS);glVertex2f(x,y);glVertex2f(x+w,y);glVertex2f(x+w,y+h);glVertex2f(x,y+h);glEnd();}
-void text(float x,float y,const std::string& s,Color c={.78f,.86f,.84f},void* font=GLUT_BITMAP_HELVETICA_12) {color(c);glRasterPos2f(x,y);drawUnicode(s,font==GLUT_BITMAP_HELVETICA_18);}
+void text(float x,float y,const std::string& s,Color c={.78f,.86f,.84f},bool large=false) {color(c);glRasterPos2f(x,y);drawUnicode(s,large);}
 void itemPreview(Item item,int x,int y,int size,int gear=-1) {
     glPushAttrib(GL_ALL_ATTRIB_BITS);
     glViewport(x,height-y-size,size,size);glEnable(GL_SCISSOR_TEST);glScissor(x,height-y-size,size,size);
@@ -466,13 +482,13 @@ void equipmentInventory(){
 }
 void equipmentPointer(int button,int state,int mx,int my){
     int slot=slotAt(mx,my);
-    if(button==GLUT_RIGHT_BUTTON&&state==GLUT_DOWN){draggedGear=draggedSlot=-1;if(slot>=0)world.unequip(slot);return;}
-    if(button!=GLUT_LEFT_BUTTON)return;
-    if(state==GLUT_DOWN){draggedGear=draggedSlot=-1;auto list=equipmentListRect();
+    if(button==GLFW_MOUSE_BUTTON_RIGHT&&state==GLFW_PRESS){draggedGear=draggedSlot=-1;if(slot>=0)world.unequip(slot);return;}
+    if(button!=GLFW_MOUSE_BUTTON_LEFT)return;
+    if(state==GLFW_PRESS){draggedGear=draggedSlot=-1;auto list=equipmentListRect();
         if(list.contains(mx,my)){int gear=gearScroll+int((my-list.y)/48);if(gear<GearCount){gearSelected=gear;if(world.gearBag[gear]>0)draggedGear=gear;}return;}
         if(slot>=0&&world.equipped[slot]>=0){draggedSlot=slot;draggedGear=gearSelected=world.equipped[slot];}return;
     }
-    if(state==GLUT_UP){if(draggedGear>=0){if(slot>=0&&gearInfo(draggedGear).slot==slot)world.equip(draggedGear);
+    if(state==GLFW_RELEASE){if(draggedGear>=0){if(slot>=0&&gearInfo(draggedGear).slot==slot)world.equip(draggedGear);
         else if(draggedSlot>=0&&equipmentListRect().contains(mx,my))world.unequip(draggedSlot);}
         draggedGear=draggedSlot=-1;
     }
@@ -480,7 +496,7 @@ void equipmentPointer(int button,int state,int mx,int my){
 void inventory() {
     if(equipmentPanel){equipmentInventory();return;}
     float x=width*.5f-310,y=height*.5f-230;
-    rect(x,y,620,460,{.025f,.075f,.09f},.98f);text(x+25,y+38,"탐사 가방",{.75f,.9f,.83f},GLUT_BITMAP_HELVETICA_18);
+    rect(x,y,620,460,{.025f,.075f,.09f},.98f);text(x+25,y+38,"탐사 가방",{.75f,.9f,.83f},true);
     text(x+25,y+62,"항목에 마우스를 올리면 기능과 사용법을 확인할 수 있습니다.",{.48f,.7f,.67f});
     int hovered=-1;
     for(int i=0;i<ItemCount;++i){float row=y+80+i*49;
@@ -488,7 +504,7 @@ void inventory() {
         if(over)hovered=i;
         rect(x+18,row,584,46,over?Color{.08f,.21f,.23f}:Color{.035f,.1f,.12f});
         itemPreview(static_cast<Item>(i),static_cast<int>(x+27),static_cast<int>(row+2),42);
-        text(x+87,row+29,itemInfo(static_cast<Item>(i)).name,{.8f,.87f,.8f},GLUT_BITMAP_HELVETICA_18);
+        text(x+87,row+29,itemInfo(static_cast<Item>(i)).name,{.8f,.87f,.8f},true);
         text(x+330,row+29,i<4?std::to_string(i+1)+" 키로 사용":"재료 / 탄약",{.49f,.68f,.65f});
         text(x+525,row+29,std::to_string(world.bag[i])+"개",world.bag[i]>0?Color{.82f,.77f,.47f}:Color{.4f,.49f,.48f});
     }
@@ -497,7 +513,7 @@ void inventory() {
     if(hovered>=0){const auto& info=itemInfo(static_cast<Item>(hovered));
         float tx=std::max(8.f,std::min(width-448.f,mouseX+18.f));float ty=std::max(8.f,std::min(height-142.f,mouseY+20.f));
         rect(tx,ty,440,132,{.015f,.045f,.06f},.99f);rect(tx,ty,3,132,{.35f,.77f,.66f});
-        text(tx+18,ty+29,info.name,{.76f,.92f,.8f},GLUT_BITMAP_HELVETICA_18);
+        text(tx+18,ty+29,info.name,{.76f,.92f,.8f},true);
         text(tx+18,ty+58,info.description);text(tx+18,ty+85,info.usage,{.63f,.8f,.73f});
         text(tx+18,ty+113,world.bag[hovered]>0?"보유: "+std::to_string(world.bag[hovered])+"개":"보유한 물자가 없습니다.",{.82f,.73f,.44f});
     }
@@ -520,8 +536,8 @@ void hud() {
     glDisable(GL_FOG);glDisable(GL_LIGHTING);glDisable(GL_DEPTH_TEST);glDisable(GL_TEXTURE_2D);
     glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,width,height,0,-1,1);glMatrixMode(GL_MODELVIEW);glLoadIdentity();
     rect(0,0,static_cast<float>(width),88,{.018f,.048f,.061f},.95f);rect(24,22,3,41,{.3f,.8f,.73f});
-    text(42,37,"네 레 이 드",{.72f,.91f,.86f},GLUT_BITMAP_HELVETICA_18);text(42,60,"버려진 심해 마을",{.4f,.63f,.63f});
-    text(265,35,world.districts[world.district].name,{.8f,.86f,.76f},GLUT_BITMAP_HELVETICA_18);text(265,59,world.districts[world.district].subtitle,{.41f,.61f,.63f});
+    text(42,37,"네 레 이 드",{.72f,.91f,.86f},true);text(42,60,"버려진 심해 마을",{.4f,.63f,.63f});
+    text(265,35,world.districts[world.district].name,{.8f,.86f,.76f},true);text(265,59,world.districts[world.district].subtitle,{.41f,.61f,.63f});
     text(width-240.f,35,"중계기  "+std::to_string(world.repairedCount())+" / 3",{.76f,.75f,.5f});text(width-240.f,59,"수리 완료 후 대피소로 복귀");
     rect(20,109,200,232,{.02f,.06f,.075f},.92f);
     meter(36,134,"잠수복 내구도",world.health,{.8f,.48f,.35f});meter(36,174,"산소",world.oxygen,{.35f,.77f,.79f});meter(36,214,"포만도",world.hunger,{.69f,.69f,.43f});meter(36,254,"기력",world.stamina,{.51f,.74f,.58f});meter(36,294,"배터리",world.battery,{.63f,.73f,.78f});
@@ -533,20 +549,20 @@ void hud() {
     text(36,height-70.f,"WASD 이동   Shift 달리기   C 웅크리기   F 조명   E 상호작용   Space 근접 공격   마우스 왼쪽 작살",{.68f,.79f,.76f});
     text(36,height-43.f,"1 산소 ["+std::to_string(world.bag[Air])+"]    2 식량 ["+std::to_string(world.bag[Food])+"]    3 치료제 ["+std::to_string(world.bag[Medicine])+"]    4 배터리 ["+std::to_string(world.bag[Battery])+"]    Tab 가방    M 지도    H 도움말    Esc 일시 정지");
     std::string prompt=world.prompt();
-    if(!prompt.empty()){rect(width*.5f-230,height-152.f,460,34,{.035f,.13f,.14f},.95f);text(width*.5f-212,height-130.f,prompt,{.68f,.96f,.81f},GLUT_BITMAP_HELVETICA_18);}
+    if(!prompt.empty()){rect(width*.5f-230,height-152.f,460,34,{.035f,.13f,.14f},.95f);text(width*.5f-212,height-130.f,prompt,{.68f,.96f,.81f},true);}
     if(world.messageTime>0){rect(240,100,width-480.f,33,{.03f,.10f,.12f},.92f);text(255,121,world.message,{.74f,.82f,.7f});}
     if(world.health<25||world.oxygen<20)text(36,406,"위험! 물자를 사용하거나 복귀하세요",{1,.45f,.3f});
     if(world.hurt>0)rect(0,0,static_cast<float>(width),static_cast<float>(height),{.6f,.1f,.05f},world.hurt*.4f);
     if(world.mode==Mode::Map)mapPanel(true);
     if(world.mode==Mode::Inventory)inventory();
-    if(showHelp){float x=width*.5f-310,y=height*.5f-180;rect(x,y,620,360,{.025f,.075f,.09f},.98f);text(x+30,y+40,"심해 마을 생존 안내",{.75f,.9f,.83f},GLUT_BITMAP_HELVETICA_18);
+    if(showHelp){float x=width*.5f-310,y=height*.5f-180;rect(x,y,620,360,{.025f,.075f,.09f},.98f);text(x+30,y+40,"심해 마을 생존 안내",{.75f,.9f,.83f},true);
         const char* lines[]={"집 아래쪽 문으로 들어가면 지붕이 사라져 내부를 볼 수 있습니다.","E로 선반·서랍·옷장·냉장고를 조사하세요. 빈 가구도 있습니다.","조명을 끄고 웅크려 숨으세요. 달리기와 공격은 소음을 냅니다.","마우스로 조준하세요. 왼쪽 클릭은 작살, Space는 근접 공격입니다.","각 구역의 주황색 중계기를 고철 3개로 수리하세요.","동서쪽 압력 통로로 왕복할 수 있습니다. 물자는 재생성되지 않습니다.","대피소에서 산소·배터리를 보충하세요. 식량과 치료제는 한정됩니다.","중계기 3곳을 복구한 뒤 대피소에서 E를 눌러 구조를 요청하세요.","H / 도움말 닫기. 도움말을 읽는 동안 게임은 멈춥니다."};
         for(int i=0;i<9;++i)text(x+30,y+80+i*28,lines[i]);}
     if(world.mode==Mode::Title||world.mode==Mode::Paused||world.mode==Mode::Dead||world.mode==Mode::Won) {
         rect(0,0,static_cast<float>(width),static_cast<float>(height),{.005f,.025f,.04f},.58f);float x=width*.5f-310,y=height*.5f-150;
         rect(x,y,620,300,{.02f,.065f,.08f},.97f);rect(x,y,620,3,{.29f,.75f,.69f});
         const char* title=world.mode==Mode::Title?"네레이드 / 버려진 심해 마을":world.mode==Mode::Paused?"탐사 일시 정지":world.mode==Mode::Dead?"신호 두절":"심연을 넘어 전해진 신호";
-        text(x+35,y+55,title,{.78f,.91f,.83f},GLUT_BITMAP_HELVETICA_18);
+        text(x+35,y+55,title,{.78f,.91f,.83f},true);
         text(x+35,y+101,world.mode==Mode::Won?"세 중계기가 응답합니다. 오르페우스가 구조 신호를 수신했습니다.":world.mode==Mode::Dead?"잠수복이 기능을 잃었습니다. 심해 마을에 또 하나의 흔적이 남습니다.":"수면 아래 1,100미터. 버려진 정착촌에서 살아남으세요.");
         text(x+35,y+133,"집을 수색하고 괴물을 피하며 잠수복을 지키세요.");
         text(x+35,y+165,"신호 중계기 3곳을 수리하고 대피소로 돌아오세요.");
@@ -561,6 +577,7 @@ void screenshot() {
     std::ofstream f("survival_preview.bmp",std::ios::binary);f.write(reinterpret_cast<char*>(header),54);f.write(reinterpret_cast<char*>(pixels.data()),pixels.size());
 }
 void render() {
+    benchmarkBegin();
     if(captureDrag){draggedGear=gearSelected=WorkJacket;auto r=equipmentSlotRect(TopSlot);mouseKnown=true;mouseX=int(r.x+r.w/2);mouseY=int(r.y+r.h/2);}
     glClearColor(.025f,.075f,.10f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);glUseProgram(0);
     glEnable(GL_DEPTH_TEST);glEnable(GL_LIGHTING);glEnable(GL_LIGHT0);glEnable(GL_COLOR_MATERIAL);glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE);glEnable(GL_NORMALIZE);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
@@ -573,8 +590,9 @@ void render() {
     ground();for(const auto& b:world.districts[world.district].buildings)drawBuilding(b);decor();
     for(size_t i=0;i<world.districts[world.district].creatures.size();++i)monster(world.districts[world.district].creatures[i],static_cast<int>(i));
     diver();attackEffects();water();hud();
-    if(capture&&++frames>=3){screenshot();glutLeaveMainLoop();}
-    glutSwapBuffers();
+    if(capture&&++frames>=(benchmark?360:3)){screenshot();glfwSetWindowShouldClose(gameWindow,GLFW_TRUE);}
+    glfwSwapBuffers(gameWindow);
+    benchmarkEnd();
 }
 void postMonitor(std::string body) {
     HINTERNET session=WinHttpOpen(L"NereidSurvival/1.0",WINHTTP_ACCESS_TYPE_NO_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0);if(!session)return;
@@ -582,10 +600,10 @@ void postMonitor(std::string body) {
     if(connection){HINTERNET req=WinHttpOpenRequest(connection,L"POST",L"/api/messages",nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,0);if(req){const wchar_t* headers=L"Content-Type: application/json\r\n";if(WinHttpSendRequest(req,headers,static_cast<DWORD>(wcslen(headers)),const_cast<char*>(body.data()),static_cast<DWORD>(body.size()),static_cast<DWORD>(body.size()),0))WinHttpReceiveResponse(req,nullptr);WinHttpCloseHandle(req);}WinHttpCloseHandle(connection);}WinHttpCloseHandle(session);
 }
 void idle() {
-    int now=glutGet(GLUT_ELAPSED_TIME);float dt=std::min(.05f,(now-lastTick)*.001f);lastTick=now;ambientTime+=dt;
+    double now=glfwGetTime();float dt=static_cast<float>(std::min(.05,now-lastTick));lastTick=now;if(benchmark)dt=0;ambientTime+=dt;
     if(!capture&&!showHelp){Vec v{static_cast<float>((held['d']||arrows[3])-(held['a']||arrows[2])),static_cast<float>((held['s']||arrows[1])-(held['w']||arrows[0]))};
-        bool focused=GetForegroundWindow()==gameWindow;
-        if(focused)world.update(dt,v,(GetAsyncKeyState(VK_SHIFT)&0x8000)!=0);else {std::fill(held,held+256,false);std::fill(arrows,arrows+4,false);if(world.mode==Mode::Playing)world.mode=Mode::Paused;}
+        bool focused=glfwGetWindowAttrib(gameWindow,GLFW_FOCUSED)!=0;
+        if(focused)world.update(dt,v,platform::ShiftDown(gameWindow));else {std::fill(held,held+256,false);std::fill(arrows,arrows+4,false);if(world.mode==Mode::Playing)world.mode=Mode::Paused;}
     }
     float targetX=world.player.x,targetZ=world.player.z;
     if(capture){targetX=cameraX;targetZ=cameraZ;}
@@ -593,12 +611,12 @@ void idle() {
     // Resolve the cached cursor after both player and camera movement, even when the mouse is still.
     if(!capture)refreshAim();
     monitorTimer+=dt;if(!capture&&monitorTimer>=1){monitorTimer=0;if(!monitorJob.valid()||monitorJob.wait_for(std::chrono::seconds(0))==std::future_status::ready)monitorJob=std::async(std::launch::async,postMonitor,world.snapshot());}
-    glutPostRedisplay();Sleep(1);
+
 }
 void key(unsigned char k,int,int) {
     if(k=='\t'||k=='g'||k=='G'||k==27||k=='m'||k=='M')draggedGear=draggedSlot=-1;
     if(k>='A'&&k<='Z')k+=32;held[k]=true;
-    if(world.mode==Mode::Title){if(k==13){world.reset();world.mode=Mode::Playing;cameraX=world.player.x;cameraZ=world.player.z;}if(k==27)glutLeaveMainLoop();return;}
+    if(world.mode==Mode::Title){if(k==13){world.reset();world.mode=Mode::Playing;cameraX=world.player.x;cameraZ=world.player.z;}if(k==27)glfwSetWindowShouldClose(gameWindow,GLFW_TRUE);return;}
     if(world.mode==Mode::Dead||world.mode==Mode::Won){if(k==13){world.reset();world.mode=Mode::Playing;}if(k=='t')world.mode=Mode::Title;return;}
     if(k=='h'){if(world.mode==Mode::Playing||world.mode==Mode::Paused)showHelp=!showHelp;return;}
     if(showHelp){if(k==27)showHelp=false;return;}
@@ -614,8 +632,8 @@ void key(unsigned char k,int,int) {
     if(k=='e')world.interact();if(k==' '){refreshAim();world.attack(false);}
 }
 void keyUp(unsigned char k,int,int){if(k>='A'&&k<='Z')k+=32;held[k]=false;}
-void special(int k,int,int){if(k==GLUT_KEY_UP)arrows[0]=true;if(k==GLUT_KEY_DOWN)arrows[1]=true;if(k==GLUT_KEY_LEFT)arrows[2]=true;if(k==GLUT_KEY_RIGHT)arrows[3]=true;}
-void specialUp(int k,int,int){if(k==GLUT_KEY_UP)arrows[0]=false;if(k==GLUT_KEY_DOWN)arrows[1]=false;if(k==GLUT_KEY_LEFT)arrows[2]=false;if(k==GLUT_KEY_RIGHT)arrows[3]=false;}
+void special(int k,int,int){if(k==GLFW_KEY_UP)arrows[0]=true;if(k==GLFW_KEY_DOWN)arrows[1]=true;if(k==GLFW_KEY_LEFT)arrows[2]=true;if(k==GLFW_KEY_RIGHT)arrows[3]=true;}
+void specialUp(int k,int,int){if(k==GLFW_KEY_UP)arrows[0]=false;if(k==GLFW_KEY_DOWN)arrows[1]=false;if(k==GLFW_KEY_LEFT)arrows[2]=false;if(k==GLFW_KEY_RIGHT)arrows[3]=false;}
 void refreshAim() {
     if(!mouseKnown||world.mode!=Mode::Playing||showHelp)return;
     float sx=(mouseX-width*.5f)*2*zoom/height,sy=(height*.5f-mouseY)*2*zoom/height;
@@ -624,9 +642,9 @@ void refreshAim() {
     world.aimAt({cameraX+(sum+diff)*.5f,cameraZ+(sum-diff)*.5f});
 }
 void aim(int x,int y){if(capture)return;mouseX=x;mouseY=y;mouseKnown=true;}
-void mouse(int button,int state,int x,int y){aim(x,y);if(world.mode==Mode::Inventory&&equipmentPanel){equipmentPointer(button,state,x,y);return;}refreshAim();if(button==GLUT_LEFT_BUTTON&&state==GLUT_DOWN&&!showHelp)world.attack(true);}
+void mouse(int button,int state,int x,int y){aim(x,y);if(world.mode==Mode::Inventory&&equipmentPanel){equipmentPointer(button,state,x,y);return;}refreshAim();if(button==GLFW_MOUSE_BUTTON_LEFT&&state==GLFW_PRESS&&!showHelp)world.attack(true);}
 void wheel(int,int dir,int,int){if(world.mode==Mode::Inventory&&equipmentPanel){gearScroll-=dir;float x,y,w,h;int rows;equipmentLayout(x,y,w,h,rows);gearScroll=std::max(0,std::min(GearCount-rows,gearScroll));return;}zoom=std::max(9.f,std::min(38.f,zoom-dir));}
-void reshape(int w,int h){draggedGear=draggedSlot=-1;width=std::max(640,w);height=std::max(480,h);glViewport(0,0,w,h);}
+void reshape(int w,int h){draggedGear=draggedSlot=-1;width=std::max(1,w);height=std::max(1,h);glViewport(0,0,w,h);}
 void makeTexture() {
     unsigned char pixels[64*64*3];unsigned int seed=42;
     for(int i=0;i<64*64;++i){seed=seed*1664525u+1013904223u;unsigned char v=static_cast<unsigned char>(220+(seed>>24)%36);pixels[i*3]=pixels[i*3+1]=pixels[i*3+2]=v;}
@@ -637,19 +655,19 @@ int RunSurvivalGame(int argc,char** argv) {
     if(argc>1&&std::string(argv[1])=="--smoke-test")return abyss::RunTests();
     if(argc>1&&std::string(argv[1])=="--equipment-ui-test"){
         int failures=0;auto check=[&](bool ok,const char* name){std::cout<<(ok?"PASS ":"FAIL ")<<name<<"\n";if(!ok)++failures;};
-        for(int small=0;small<2;++small){width=small?640:1440;height=small?480:900;world.reset();world.mode=Mode::Playing;equipmentPanel=false;gearScroll=0;key('\t',0,0);key('g',0,0);
+        for(int smallWindow=0;smallWindow<2;++smallWindow){width=smallWindow?640:1440;height=smallWindow?480:900;world.reset();world.mode=Mode::Playing;equipmentPanel=false;gearScroll=0;key('\t',0,0);key('g',0,0);
             check(world.mode==Mode::Inventory&&equipmentPanel,"Tab and G open equipment panel");
             world.gearBag[Axe]=1;world.gearBag[CombatGloves]=1;float x,y,w,h;int rows;equipmentLayout(x,y,w,h,rows);
-            auto pressItem=[&](int gear){gearScroll=std::max(0,std::min(int(GearCount)-rows,gear));auto list=equipmentListRect();mouse(GLUT_LEFT_BUTTON,GLUT_DOWN,int(list.x+30),int(list.y+(gear-gearScroll)*48+20));};
-            auto releaseSlot=[&](int slot){auto r=equipmentSlotRect(slot);mouse(GLUT_LEFT_BUTTON,GLUT_UP,int(r.x+r.w/2),int(r.y+r.h/2));};
+            auto pressItem=[&](int gear){gearScroll=std::max(0,std::min(int(GearCount)-rows,gear));auto list=equipmentListRect();mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,int(list.x+30),int(list.y+(gear-gearScroll)*48+20));};
+            auto releaseSlot=[&](int slot){auto r=equipmentSlotRect(slot);mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE,int(r.x+r.w/2),int(r.y+r.h/2));};
             pressItem(Axe);check(world.equipped[MeleeSlot]==Pipe,"drag start does not equip prematurely");releaseSlot(MeleeSlot);
             check(world.equipped[MeleeSlot]==Axe&&world.bag[Harpoon]==8,"drop equips weapon without firing");
             pressItem(CombatGloves);releaseSlot(HatSlot);check(world.equipped[GlovesSlot]==-1&&world.equipped[HatSlot]==-1,"wrong clothing slot rejects drop");
-            pressItem(CombatGloves);mouse(GLUT_LEFT_BUTTON,GLUT_UP,0,0);check(world.equipped[GlovesSlot]==-1&&draggedGear==-1,"outside drop cancels without losing item");
+            pressItem(CombatGloves);mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE,0,0);check(world.equipped[GlovesSlot]==-1&&draggedGear==-1,"outside drop cancels without losing item");
             pressItem(CombatGloves);releaseSlot(GlovesSlot);check(world.equipped[GlovesSlot]==CombatGloves,"matching clothing slot equips");
-            auto glove=equipmentSlotRect(GlovesSlot);mouse(GLUT_LEFT_BUTTON,GLUT_DOWN,int(glove.x+10),int(glove.y+10));auto list=equipmentListRect();mouse(GLUT_LEFT_BUTTON,GLUT_UP,int(list.x+20),int(list.y+20));
+            auto glove=equipmentSlotRect(GlovesSlot);mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,int(glove.x+10),int(glove.y+10));auto list=equipmentListRect();mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE,int(list.x+20),int(list.y+20));
             check(world.equipped[GlovesSlot]==-1&&world.gearBag[CombatGloves]==1,"dragging worn gear into bag unequips without losing item");
-            pressItem(CombatGloves);releaseSlot(GlovesSlot);mouse(GLUT_RIGHT_BUTTON,GLUT_DOWN,int(glove.x+10),int(glove.y+10));
+            pressItem(CombatGloves);releaseSlot(GlovesSlot);mouse(GLFW_MOUSE_BUTTON_RIGHT,GLFW_PRESS,int(glove.x+10),int(glove.y+10));
             check(world.equipped[GlovesSlot]==-1,"right click removes clothing");
             pressItem(WorkJacket);releaseSlot(TopSlot);check(world.equipped[TopSlot]==-1,"unowned gear cannot start a drag");
             world.gearBag[WorkJacket]=world.gearBag[ArmorVest]=1;pressItem(WorkJacket);releaseSlot(TopSlot);pressItem(ArmorVest);releaseSlot(TopSlot);
@@ -660,6 +678,7 @@ int RunSurvivalGame(int argc,char** argv) {
         }return failures?1:0;
     }
     std::string option=argc>1?argv[1]:"";
+    benchmark=option=="--benchmark";if(benchmark)option="--capture-gameplay";
     bool equipmentCapture=option=="--capture-equipment"||option=="--capture-equipment-drag"||option=="--capture-equipment-small"||option=="--capture-equipment-armor"||option=="--capture-equipment-bare";
     if(option=="--capture-equipment-small"){width=640;height=480;}
     bool tooltipCapture=option.size()==19&&option.compare(0,18,"--capture-tooltip-")==0&&option[18]>='0'&&option[18]<='5';
@@ -685,9 +704,52 @@ int RunSurvivalGame(int argc,char** argv) {
     if(option=="--capture-inventory")world.mode=Mode::Inventory;
     if(tooltipCapture){world.mode=Mode::Inventory;mouseKnown=true;mouseX=width/2-190;mouseY=height/2-230+80+(option[18]-'0')*49+20;}
     if(option=="--capture-title")world.mode=Mode::Title;
-    glutInit(&argc,argv);glutInitDisplayMode(GLUT_RGBA|GLUT_DOUBLE|GLUT_DEPTH|GLUT_MULTISAMPLE);glutInitWindowSize(width,height);glutInitWindowPosition(80,50);glutCreateWindow("Nereid - The Drowned Colony");
-    glutSetOption(GLUT_ACTION_ON_WINDOW_CLOSE,GLUT_ACTION_GLUTMAINLOOP_RETURNS);glewInit();glEnable(GL_MULTISAMPLE);makeTexture();
-    gameWindow=WindowFromDC(wglGetCurrentDC());SetWindowTextW(gameWindow,L"네레이드 - 버려진 심해 마을");glutCloseFunc(releaseGraphics);
-    glutIgnoreKeyRepeat(1);glutDisplayFunc(render);glutIdleFunc(idle);glutReshapeFunc(reshape);glutKeyboardFunc(key);glutKeyboardUpFunc(keyUp);glutSpecialFunc(special);glutSpecialUpFunc(specialUp);glutMouseFunc(mouse);glutPassiveMotionFunc(aim);glutMotionFunc(aim);glutMouseWheelFunc(wheel);
-    lastTick=glutGet(GLUT_ELAPSED_TIME);glutMainLoop();return 0;
+    platform::UseExecutableDirectory();
+    gameWindow=platform::OpenWindow(width,height,"네레이드 - 버려진 심해 마을",4);
+    if(!gameWindow)return 1;
+    glfwSetWindowSizeLimits(gameWindow,640,480,GLFW_DONT_CARE,GLFW_DONT_CARE);
+    glfwSetWindowPos(gameWindow,80,50);
+    glEnable(GL_MULTISAMPLE);makeTexture();
+    if(!primitives::Initialize()){releaseGraphics();glfwDestroyWindow(gameWindow);glfwTerminate();return 1;}
+    glfwSetFramebufferSizeCallback(gameWindow,[](GLFWwindow*,int w,int h){if(w>0&&h>0)reshape(w,h);});
+    glfwSetKeyCallback(gameWindow,[](GLFWwindow*,int k,int,int action,int){
+        if(action==GLFW_REPEAT)return;
+        int c=platform::CharacterKey(k);
+        if(c>=0){if(action==GLFW_PRESS)key(static_cast<unsigned char>(c),0,0);else keyUp(static_cast<unsigned char>(c),0,0);}
+        else if(k>=GLFW_KEY_RIGHT&&k<=GLFW_KEY_UP){if(action==GLFW_PRESS)special(k,0,0);else specialUp(k,0,0);}
+    });
+    glfwSetWindowFocusCallback(gameWindow,[](GLFWwindow*,int focused){if(!focused){
+        std::fill(held,held+256,false);std::fill(arrows,arrows+4,false);draggedGear=draggedSlot=-1;
+        if(!capture&&world.mode==Mode::Playing)world.mode=Mode::Paused;
+    }});
+    glfwSetCursorPosCallback(gameWindow,[](GLFWwindow* w,double x,double y){int px,py;platform::CursorPixels(w,x,y,px,py);aim(px,py);});
+    glfwSetMouseButtonCallback(gameWindow,[](GLFWwindow* w,int button,int action,int){double x,y;int px,py;glfwGetCursorPos(w,&x,&y);platform::CursorPixels(w,x,y,px,py);mouse(button,action,px,py);});
+    glfwSetScrollCallback(gameWindow,[](GLFWwindow*,double,double y){if(y!=0)wheel(0,y>0?1:-1,0,0);});
+    int fw,fh;glfwGetFramebufferSize(gameWindow,&fw,&fh);reshape(fw,fh);
+    if(option=="--platform-test"){
+        int failures=0;auto check=[&](bool ok,const char* name){std::cout<<(ok?"PASS ":"FAIL ")<<name<<"\n";if(!ok)++failures;};
+        auto onKey=glfwSetKeyCallback(gameWindow,nullptr);glfwSetKeyCallback(gameWindow,onKey);
+        auto onFocus=glfwSetWindowFocusCallback(gameWindow,nullptr);glfwSetWindowFocusCallback(gameWindow,onFocus);
+        world.mode=Mode::Playing;
+        onKey(gameWindow,GLFW_KEY_W,0,GLFW_PRESS,0);check(held['w'],"GLFW movement press");
+        onKey(gameWindow,GLFW_KEY_W,0,GLFW_RELEASE,0);check(!held['w'],"GLFW movement release");
+        onKey(gameWindow,GLFW_KEY_TAB,0,GLFW_PRESS,0);check(world.mode==Mode::Inventory,"GLFW Tab mapping");
+        onKey(gameWindow,GLFW_KEY_TAB,0,GLFW_REPEAT,0);check(world.mode==Mode::Inventory,"repeat does not toggle UI");
+        onKey(gameWindow,GLFW_KEY_TAB,0,GLFW_RELEASE,0);onKey(gameWindow,GLFW_KEY_TAB,0,GLFW_PRESS,0);
+        onKey(gameWindow,GLFW_KEY_UP,0,GLFW_PRESS,0);check(arrows[0],"GLFW arrow mapping");
+        onFocus(gameWindow,GLFW_FALSE);check(!arrows[0]&&!held['w']&&world.mode==Mode::Paused,"focus loss clears input and pauses");
+        int ww,wh,px,py;glfwGetWindowSize(gameWindow,&ww,&wh);platform::CursorPixels(gameWindow,ww*.5,wh*.5,px,py);
+        check(px==fw/2&&py==fh/2,"cursor maps to framebuffer pixels");
+        while(glGetError()!=GL_NO_ERROR){} // Discard loader extension-probe errors.
+        render();check(glGetError()==GL_NO_ERROR,"compatibility renderer and cached geometry");
+        releaseGraphics();glfwDestroyWindow(gameWindow);gameWindow=nullptr;glfwTerminate();return failures?1:0;
+    }
+    lastTick=glfwGetTime();
+    while(!glfwWindowShouldClose(gameWindow)){
+        glfwPollEvents();if(glfwWindowShouldClose(gameWindow))break;
+        if(glfwGetWindowAttrib(gameWindow,GLFW_ICONIFIED)){glfwWaitEventsTimeout(.1);lastTick=glfwGetTime();continue;}
+        idle();render();
+        if(!capture)glfwWaitEventsTimeout(.001);
+    }
+    releaseGraphics();glfwDestroyWindow(gameWindow);gameWindow=nullptr;glfwTerminate();return 0;
 }
