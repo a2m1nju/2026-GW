@@ -1,0 +1,51 @@
+{
+  "type": "world_snapshot",
+  "world": {
+    "id": "nereid",
+    "name": "네레이드 월드",
+    "status": "healthy",
+    "active_stage_id": "nereid-trench",
+    "stages": [
+      {"id": "nereid-trench", "name": "네레이드 해구", "description": "1단계 · 난파선과 기억 신호", "status": "warning"},
+      {"id": "luminous-sea", "name": "발광해", "description": "2단계 · 해초와 기억의 산호", "status": "critical"}
+    ],
+    "villages": [
+      {
+        "id": "coral", "stage_id": "nereid-trench", "name": "산호 거점", "region": "상층 해역", "status": "healthy", "x": 22, "y": 30,
+        "npcs": [
+          {"id": "captain", "name": "토토 선장", "role": "항해 담당", "status": "active", "location": "선착장", "hp": 100},
+          {"id": "researcher", "name": "루루 연구원", "role": "생태 조사", "status": "active", "location": "연구소", "hp": 94},
+          {"id": "merchant", "name": "코코 상인", "role": "보급 담당", "status": "idle", "location": "시장", "hp": 100}
+        ],
+        "mobs": [
+          {"id": "fish-1", "name": "빛추적어", "status": "roaming"},
+          {"id": "fish-2", "name": "빛추적어", "status": "roaming"},
+          {"id": "jelly-1", "name": "모방 해파리", "status": "idle"}
+        ]
+      },
+      {
+        "id": "kelp", "stage_id": "nereid-trench", "name": "해초 전초기지", "region": "중층 해역", "status": "warning", "x": 53, "y": 54,
+        "npcs": [
+          {"id": "scout", "name": "민 탐사원", "role": "정찰 담당", "status": "danger", "location": "외곽 통로", "hp": 34},
+          {"id": "engineer", "name": "하나 정비사", "role": "시설 정비", "status": "active", "location": "발전실", "hp": 89}
+        ],
+        "mobs": [
+          {"id": "hunter-1", "name": "소리사냥꾼", "status": "alert"},
+          {"id": "hunter-2", "name": "소리사냥꾼", "status": "roaming"},
+          {"id": "jelly-2", "name": "모방 해파리", "status": "roaming"},
+          {"id": "jelly-3", "name": "모방 해파리", "status": "idle"}
+        ]
+      },
+      {
+        "id": "abyss", "stage_id": "luminous-sea", "name": "심연 관측소", "region": "심층 해역", "status": "critical", "x": 78, "y": 73,
+        "npcs": [
+          {"id": "operator", "name": "마레 관제원", "role": "신호 관측", "status": "offline", "location": "통신실", "hp": 0}
+        ],
+        "mobs": [
+          {"id": "angler-1", "name": "심해 아귀", "status": "alert"},
+          {"id": "angler-2", "name": "심해 아귀", "status": "roaming"}
+        ]
+      }
+    ]
+  }
+}

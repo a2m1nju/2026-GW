@@ -566,7 +566,7 @@ void hud() {
         text(x+35,y+101,world.mode==Mode::Won?"세 중계기가 응답합니다. 오르페우스가 구조 신호를 수신했습니다.":world.mode==Mode::Dead?"잠수복이 기능을 잃었습니다. 심해 마을에 또 하나의 흔적이 남습니다.":"수면 아래 1,100미터. 버려진 정착촌에서 살아남으세요.");
         text(x+35,y+133,"집을 수색하고 괴물을 피하며 잠수복을 지키세요.");
         text(x+35,y+165,"신호 중계기 3곳을 수리하고 대피소로 돌아오세요.");
-        text(x+35,y+225,world.mode==Mode::Paused?"Esc 계속하기    H 도움말    T 시작 화면":world.mode==Mode::Title?"Enter 탐사 시작    Esc 종료":"Enter 새 탐사    T 시작 화면",{.56f,.86f,.73f});
+        text(x+35,y+225,world.mode==Mode::Paused?"Esc 계속하기    H 도움말    T 시작 화면":world.mode==Mode::Title?"아무 키나 눌러 탐사 시작":"Enter 새 탐사    T 시작 화면",{.56f,.86f,.73f});
         text(x+35,y+264,"쿼터뷰 생존 탐사 / 서로 연결된 세 구역",{.37f,.6f,.61f});
     }
 }
@@ -613,10 +613,15 @@ void idle() {
     monitorTimer+=dt;if(!capture&&monitorTimer>=1){monitorTimer=0;if(!monitorJob.valid()||monitorJob.wait_for(std::chrono::seconds(0))==std::future_status::ready)monitorJob=std::async(std::launch::async,postMonitor,world.snapshot());}
 
 }
+void startFromTitle() {
+    world.reset();world.mode=Mode::Playing;cameraX=world.player.x;cameraZ=world.player.z;
+    std::fill(held,held+256,false);std::fill(arrows,arrows+4,false);
+    showHelp=false;draggedGear=draggedSlot=-1;
+}
 void key(unsigned char k,int,int) {
     if(k=='\t'||k=='g'||k=='G'||k==27||k=='m'||k=='M')draggedGear=draggedSlot=-1;
     if(k>='A'&&k<='Z')k+=32;held[k]=true;
-    if(world.mode==Mode::Title){if(k==13){world.reset();world.mode=Mode::Playing;cameraX=world.player.x;cameraZ=world.player.z;}if(k==27)glfwSetWindowShouldClose(gameWindow,GLFW_TRUE);return;}
+    if(world.mode==Mode::Title){startFromTitle();return;}
     if(world.mode==Mode::Dead||world.mode==Mode::Won){if(k==13){world.reset();world.mode=Mode::Playing;}if(k=='t')world.mode=Mode::Title;return;}
     if(k=='h'){if(world.mode==Mode::Playing||world.mode==Mode::Paused)showHelp=!showHelp;return;}
     if(showHelp){if(k==27)showHelp=false;return;}
@@ -632,7 +637,7 @@ void key(unsigned char k,int,int) {
     if(k=='e')world.interact();if(k==' '){refreshAim();world.attack(false);}
 }
 void keyUp(unsigned char k,int,int){if(k>='A'&&k<='Z')k+=32;held[k]=false;}
-void special(int k,int,int){if(k==GLFW_KEY_UP)arrows[0]=true;if(k==GLFW_KEY_DOWN)arrows[1]=true;if(k==GLFW_KEY_LEFT)arrows[2]=true;if(k==GLFW_KEY_RIGHT)arrows[3]=true;}
+void special(int k,int,int){if(world.mode==Mode::Title){startFromTitle();return;}if(k==GLFW_KEY_UP)arrows[0]=true;if(k==GLFW_KEY_DOWN)arrows[1]=true;if(k==GLFW_KEY_LEFT)arrows[2]=true;if(k==GLFW_KEY_RIGHT)arrows[3]=true;}
 void specialUp(int k,int,int){if(k==GLFW_KEY_UP)arrows[0]=false;if(k==GLFW_KEY_DOWN)arrows[1]=false;if(k==GLFW_KEY_LEFT)arrows[2]=false;if(k==GLFW_KEY_RIGHT)arrows[3]=false;}
 void refreshAim() {
     if(!mouseKnown||world.mode!=Mode::Playing||showHelp)return;
