@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <array>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -36,7 +37,18 @@ struct Furniture {
     const char* name() const;
 };
 struct Cache { Vec p; Item item; int count; bool taken = false; };
-struct Creature { Vec p, home, target; float health = 75, memory = 0, bite = 0; int kind = 0; int variant = 0; };
+struct Creature {
+    Vec p, home, target;
+    float health = 75, memory = 0, bite = 0;
+    int kind = 0, variant = 0;
+    int indoorPursuitBuilding = -1;
+    std::vector<Vec> path;
+    std::size_t pathIndex = 0;
+    Vec pathGoal{};
+    float repath = 0;
+    float searchTime = 0;
+    Vec searchAnchor{};
+};
 struct District {
     const char* name;
     const char* subtitle;
@@ -71,6 +83,7 @@ struct World {
     float time = 0, cooldown = 0, hurt = 0, noise = 0, attackFx = 0, messageTime = 0;
     bool lamp = true, crouch = false, sprint = false, moving = false;
     int district = 0, kills = 0;
+    int playerBuilding = -1;
     Mode mode = Mode::Title;
     std::string message;
     void reset();

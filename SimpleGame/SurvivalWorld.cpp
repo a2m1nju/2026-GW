@@ -11,6 +11,7 @@ namespace abyss
 {
 namespace {
 const float SIZE = static_cast<float>(WORLD_SIZE);
+constexpr float CHASE_BREAK_DISTANCE = 18.f;
 const Vec SHELTER{6,21}, WEST{1.6f,21}, EAST{WORLD_SIZE-1.6f,21};
 float clamp(float v) { return std::max(0.f, std::min(100.f, v)); }
 void building(District& d,float x,float z,float w,float depth,float h,const char* name,int style,BuildingKind type) {
@@ -167,6 +168,65 @@ bool World::visible(Vec a, Vec b) const {
     for(int i=1;i<n;++i) {float t=static_cast<float>(i)/n; if(blocked(district,{a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t},.02f))return false;}
     return true;
 }
+namespace {
+int buildingAt(const District& district, Vec p) {
+    for(std::size_t i=0;i<district.buildings.size();++i) {
+        const auto& b=district.buildings[i];
+        if(p.x>b.x+.25f&&p.x<b.x+b.w-.25f&&p.z>b.z+.25f&&p.z<b.z+b.d-.25f)return static_cast<int>(i);
+    }
+    return -1;
+}
+bool clearRoute(const World& world, Vec from, Vec to) {
+    const int count=std::max(1,static_cast<int>(distance(from,to)/.2f));
+    for(int i=1;i<=count;++i) {
+        float t=static_cast<float>(i)/count;
+        if(world.blocked(world.district,{from.x+(to.x-from.x)*t,from.z+(to.z-from.z)*t},.3f))return false;
+    }
+    return true;
+}
+std::vector<Vec> findPath(const World& world, Vec start, Vec goal) {
+    constexpr int N=WORLD_SIZE, COUNT=N*N;
+    auto point=[N](int id)->Vec{return {static_cast<float>(id%N)+.5f,static_cast<float>(id/N)+.5f};};
+    auto nearest=[&](Vec p)->int {
+        int x=std::max(0,std::min(N-1,static_cast<int>(p.x))),z=std::max(0,std::min(N-1,static_cast<int>(p.z)));
+        int best=-1;float bestDistance=1e9f;
+        for(int dz=-3;dz<=3;++dz)for(int dx=-3;dx<=3;++dx){int xx=x+dx,zz=z+dz;
+            if(xx<0||xx>=N||zz<0||zz>=N)continue;
+            Vec candidate{xx+.5f,zz+.5f};float d=distance(candidate,p);
+            if(d<bestDistance&&!world.blocked(world.district,candidate,.3f)){best=zz*N+xx;bestDistance=d;}
+        }
+        return best;
+    };
+    int source=nearest(start),destination=nearest(goal);
+    if(source<0||destination<0)return {};
+    struct Node { float priority; int id; bool operator<(const Node& other) const{return priority>other.priority;} };
+    std::priority_queue<Node> open;
+    std::vector<float> cost(COUNT,1e9f);
+    std::vector<int> parent(COUNT,-1);
+    cost[source]=0;open.push({distance(point(source),point(destination)),source});
+    const int dx[]={1,-1,0,0,1,1,-1,-1},dz[]={0,0,1,-1,1,-1,1,-1};
+    while(!open.empty()) {
+        Node node=open.top();open.pop();int id=node.id;
+        if(node.priority>cost[id]+distance(point(id),point(destination))+.001f)continue;
+        if(id==destination)break;
+        int x=id%N,z=id/N;
+        for(int k=0;k<8;++k){int xx=x+dx[k],zz=z+dz[k];if(xx<0||xx>=N||zz<0||zz>=N)continue;
+            Vec next{xx+.5f,zz+.5f};
+            if(world.blocked(world.district,next,.3f))continue;
+            if(k>=4&&(world.blocked(world.district,{xx+.5f,z+.5f},.3f)||world.blocked(world.district,{x+.5f,zz+.5f},.3f)))continue;
+            float newCost=cost[id]+(k>=4?1.414214f:1.f);int nextId=zz*N+xx;
+            if(newCost>=cost[nextId])continue;
+            cost[nextId]=newCost;parent[nextId]=id;
+            open.push({newCost+distance(next,point(destination)),nextId});
+        }
+    }
+    if(source!=destination&&parent[destination]<0)return {};
+    std::vector<Vec> path;
+    for(int id=destination;id!=source;id=parent[id])path.push_back(point(id));
+    std::reverse(path.begin(),path.end());
+    return path;
+}
+}
 int World::repairedCount() const {int n=0;for(const auto& d:districts)if(d.repaired)++n;return n;}
 int World::nearbyFurniture() const {
     int found=-1;float nearest=1.65f;const auto& all=districts[district].furniture;
@@ -278,6 +338,14 @@ void World::update(float dt, Vec input, bool run) {
         float speed=crouch?1.6f:(sprint?4.5f:2.8f);
         move(player,{direction.x*speed*dt,direction.z*speed*dt});
     }
+    const int currentBuilding=buildingAt(districts[district],player);
+    if(currentBuilding!=playerBuilding) {
+        for(auto& c:districts[district].creatures) {
+            c.indoorPursuitBuilding=(currentBuilding>=0&&playerBuilding<0&&c.memory>0)?currentBuilding:-1;
+            if(c.indoorPursuitBuilding>=0)c.target=player;
+        }
+        playerBuilding=currentBuilding;
+    }
     stamina=clamp(stamina+dt*(sprint?-17.f:11.f));
     oxygen=clamp(oxygen-dt*(sprint?.55f:.20f));hunger=clamp(hunger-dt*.075f);
     if(lamp){battery=clamp(battery-dt*.13f);if(battery<=0)lamp=false;}
@@ -286,17 +354,38 @@ void World::update(float dt, Vec input, bool run) {
     for(auto& c:districts[district].creatures) {
         if(c.health<=0)continue;
         c.bite=std::max(0.f,c.bite-dt);float d=distance(c.p,player);
+        if(d>CHASE_BREAK_DISTANCE&&(c.memory>0||c.searchTime>0)) {
+            c.memory=c.searchTime=0;
+            c.indoorPursuitBuilding=-1;
+            c.path.clear();c.pathIndex=0;c.repath=0;
+        }
         float hearing=sprint?11.f:(crouch?2.2f:5.f);if(noise>0)hearing=14.f;
         float sight=lamp?10.f:4.f;
-        bool detected=!safe&&((d<sight&&visible(c.p,player))||(d<hearing&&(moving||noise>0)));
-        if(detected){c.memory=5;c.target=player;}else c.memory=std::max(0.f,c.memory-dt);
-        Vec goal=c.memory>0?c.target:Vec{c.home.x+std::sin(time*.24f+c.home.z)*2,c.home.z+std::cos(time*.21f+c.home.x)*2};
-        float step=dt*(c.memory>0?(c.kind==0?2.2f:1.65f):.65f);
-        float gd=distance(c.p,goal);
+        bool canDetect=currentBuilding<0||c.indoorPursuitBuilding==currentBuilding;
+        bool detected=!safe&&canDetect&&((d<sight&&visible(c.p,player))||(d<hearing&&(moving||noise>0)));
+        if(detected){c.memory=5;c.target=player;c.searchTime=0;}
+        else {
+            float previous=c.memory;c.memory=std::max(0.f,c.memory-dt);
+            if(previous>0&&c.memory<=0){c.searchTime=4;c.searchAnchor=c.target;c.indoorPursuitBuilding=-1;}
+        }
+        if(c.memory<=0)c.searchTime=std::max(0.f,c.searchTime-dt);
+        Vec goal=c.memory>0?c.target:(c.searchTime>0?
+            Vec{c.searchAnchor.x+std::sin(time*2.f+c.home.x)*1.8f,c.searchAnchor.z+std::cos(time*2.f+c.home.z)*1.8f}:
+            Vec{c.home.x+std::sin(time*.24f+c.home.z)*2,c.home.z+std::cos(time*.21f+c.home.x)*2});
+        float step=dt*(c.memory>0?(c.kind==0?2.2f:1.65f):(c.searchTime>0?1.1f:.65f));
+        Vec waypoint=goal;
+        if(!clearRoute(*this,c.p,goal)) {
+            c.repath-=dt;
+            if(c.repath<=0||distance(c.pathGoal,goal)>1.25f||c.pathIndex>=c.path.size()) {
+                c.path=findPath(*this,c.p,goal);c.pathIndex=0;c.pathGoal=goal;c.repath=.7f;
+            }
+            while(c.pathIndex<c.path.size()&&distance(c.p,c.path[c.pathIndex])<.38f)++c.pathIndex;
+            if(c.pathIndex<c.path.size())waypoint=c.path[c.pathIndex];
+        } else {c.path.clear();c.pathIndex=0;c.repath=0;}
+        float gd=distance(c.p,waypoint);
         if(gd>.15f) {
-            Vec v{(goal.x-c.p.x)/gd*step,(goal.z-c.p.z)/gd*step};Vec before=c.p;move(c.p,v,.3f);
-            // Local wall following avoids freezing against corners while chasing a sound.
-            if(distance(before,c.p)<step*.2f)move(c.p,{-v.z,v.x},.3f);
+            Vec v{(waypoint.x-c.p.x)/gd*std::min(step,gd),(waypoint.z-c.p.z)/gd*std::min(step,gd)};
+            move(c.p,v,.3f);
         }
         if(!safe&&d<1.1f&&c.bite<=0&&visible(c.p,player)){health=clamp(health-(c.kind==0?9.f:15.f)*(1-defense()/100.f));c.bite=1.3f;hurt=.3f;}
     }
@@ -334,6 +423,32 @@ int RunTests() {
     w.districts[0].creatures.clear();w.districts[0].creatures.push_back({{26,21},{26,21},{26,21},75,0,0,0});
     w.update(.05f,{0,0},false);check(w.districts[0].creatures[0].memory==0,"unlit stealth avoids detection");
     w.lamp=true;w.update(.05f,{0,0},false);check(w.districts[0].creatures[0].memory>0,"light attracts creatures");
+    w.reset();w.mode=Mode::Playing;w.districts[0].creatures={{{15,20},{15,20},{15,20},75,0,0,0}};
+    w.player={15,12};w.noise=2;w.update(.05f,{0,0},false);
+    check(w.districts[0].creatures[0].memory==0,"indoor noise cannot start a new outdoor pursuit");
+    w.reset();w.mode=Mode::Playing;w.districts[0].creatures={{{15,20},{15,20},{15,20},75,0,0,0}};
+    w.player={15,18};w.update(.05f,{0,0},false);
+    check(w.districts[0].creatures[0].memory>0,"creature detects player before entering house");
+    w.player={15,16};w.update(.05f,{0,0},false);
+    check(w.playerBuilding==0&&w.districts[0].creatures[0].indoorPursuitBuilding==0&&w.districts[0].creatures[0].target.z==16,"active pursuit follows player across doorway");
+    w.player={11,10};w.noise=2;
+    for(int frame=0;frame<180;++frame){w.noise=2;w.update(.05f,{0,0},false);}
+    check(distance(w.districts[0].creatures[0].p,w.player)<2.f&&!w.blocked(0,w.districts[0].creatures[0].p,.3f),"pursuer routes through doorway and interior partitions");
+    w.districts[0].creatures[0].p={15,20};w.districts[0].creatures[0].memory=.05f;w.noise=0;w.lamp=false;w.update(.05f,{0,0},false);
+    check(w.districts[0].creatures[0].searchTime>0&&w.districts[0].creatures[0].indoorPursuitBuilding<0,"lost pursuit searches last known position");
+    w.noise=2;w.update(.05f,{0,0},false);
+    check(w.districts[0].creatures[0].memory==0,"lost pursuer cannot reacquire hidden indoor player");
+    w.reset();w.mode=Mode::Playing;w.player={40,21};w.lamp=false;
+    w.districts[0].creatures={{{22.5f,21},{22.5f,21},{40,21},75,3,0,0}};
+    w.update(.05f,{0,0},false);
+    check(w.districts[0].creatures[0].memory>0,"pursuit persists within break distance");
+    w.player={42,21};w.update(.05f,{0,0},false);
+    check(w.districts[0].creatures[0].memory==0&&w.districts[0].creatures[0].searchTime==0,"pursuit ends beyond 18 meters");
+    w.reset();w.mode=Mode::Playing;w.player={11,10};w.playerBuilding=0;w.lamp=false;
+    w.districts[0].creatures={{{30,10},{30,10},{11,10},75,3,0,0}};
+    w.districts[0].creatures[0].indoorPursuitBuilding=0;
+    w.update(.05f,{0,0},false);
+    check(w.districts[0].creatures[0].memory==0&&w.districts[0].creatures[0].indoorPursuitBuilding<0,"distance also ends indoor pursuit");
     w.oxygen=0;w.health=.1f;w.update(.05f,{0,0},false);check(w.mode==Mode::Dead,"oxygen depletion causes death");
     w.reset();w.mode=Mode::Playing;for(auto& d:w.districts)d.repaired=true;w.interact();check(w.mode==Mode::Won,"three relays unlock rescue");
     check(w.snapshot().find("district-2")!=std::string::npos,"monitor exposes all districts");
