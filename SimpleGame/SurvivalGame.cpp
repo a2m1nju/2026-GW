@@ -43,18 +43,19 @@ bool equipmentPanel=false;int gearScroll=0,gearSelected=Pipe;
 int draggedGear=-1,draggedSlot=-1;bool captureDrag=false;
 GLFWwindow* gameWindow=nullptr;
 void refreshAim();
-GLuint stone=0;
+GLuint stone=0,titleTexture=0;
+int titleWidth=0,titleHeight=0;
 GLuint groundLists[3]={};
 HFONT koreanFonts[2]={};
 std::map<unsigned int,GLuint> glyphs;
 // Cache Windows Unicode glyphs, including Hangul, in the current GL context.
-void drawUnicode(const std::string& utf8,bool large=false) {
+void drawUnicode(const std::string& utf8,int style=0) {
     int count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,utf8.data(),static_cast<int>(utf8.size()),nullptr,0);
     if(count<=0)return;
     std::wstring wide(count,L' ');
     MultiByteToWideChar(CP_UTF8,0,utf8.data(),static_cast<int>(utf8.size()),&wide[0],count);
-    int index=large?1:0;
-    if(!koreanFonts[index])koreanFonts[index]=CreateFontW(large?-20:-16,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Malgun Gothic");
+    int index=style;
+    if(!koreanFonts[index])koreanFonts[index]=CreateFontW(index==1?-20:-16,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Malgun Gothic");
     HDC dc=wglGetCurrentDC();HGDIOBJ old=SelectObject(dc,koreanFonts[index]);
     for(wchar_t ch:wide){unsigned int key=(index<<16)|static_cast<unsigned short>(ch);auto it=glyphs.find(key);
         if(it==glyphs.end()){GLuint id=glGenLists(1);if(!wglUseFontBitmapsW(dc,ch,1,id)){glDeleteLists(id,1);continue;}it=glyphs.emplace(key,id).first;}
@@ -64,6 +65,7 @@ void drawUnicode(const std::string& utf8,bool large=false) {
 }
 void releaseGraphics() {
     primitives::Release();if(stone)glDeleteTextures(1,&stone);stone=0;
+    if(titleTexture)glDeleteTextures(1,&titleTexture);titleTexture=0;
     for(auto& list:groundLists){if(list)glDeleteLists(list,1);list=0;}
     for(const auto& glyph:glyphs)glDeleteLists(glyph.second,1);glyphs.clear();
     for(auto& font:koreanFonts){if(font)DeleteObject(font);font=nullptr;}
@@ -669,6 +671,12 @@ void inventory() {
 void meter(float x,float y,const char* name,float value,Color c) {
     text(x,y,name);text(x+142,y,std::to_string(static_cast<int>(value)),c);rect(x,y+8,165,4,{.12f,.22f,.24f});rect(x,y+8,165*value/100,4,c);
 }
+int titleMenuChoice(float x,float y) {
+    if(x<72||x>322)return 0;
+    if(y>=height*.68f&&y<height*.68f+44)return 1;
+    if(y>=height*.78f&&y<height*.78f+44)return 2;
+    return 0;
+}
 void mapPanel(bool large) {
     float panel=large?440.f:150.f,s=panel/WORLD_SIZE,mx=large?width*.5f-panel*.5f:width-panel-29.f,my=large?height*.5f-panel*.5f:120.f;
     rect(mx-12,my-30,WORLD_SIZE*s+24,WORLD_SIZE*s+55,{.025f,.075f,.09f},.95f);text(mx,my-12,large?"마을 전체 지도 / M 닫기":"마을 지도 / M",{.51f,.76f,.72f});
@@ -689,6 +697,24 @@ void mapPanel(bool large) {
 void hud() {
     glDisable(GL_FOG);glDisable(GL_LIGHTING);glDisable(GL_DEPTH_TEST);glDisable(GL_TEXTURE_2D);
     glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,width,height,0,-1,1);glMatrixMode(GL_MODELVIEW);glLoadIdentity();
+    if(world.mode==Mode::Title&&titleTexture){
+        float imageAspect=float(titleWidth)/titleHeight,screenAspect=float(width)/height;
+        float u0=0,u1=1,v0=0,v1=1;
+        if(imageAspect>screenAspect){float span=screenAspect/imageAspect;u0=0;u1=span;}
+        else{float span=imageAspect/screenAspect;v0=(1-span)*.5f;v1=1-v0;}
+        glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,titleTexture);color({1,1,1});glBegin(GL_QUADS);
+        glTexCoord2f(u0,v1);glVertex2f(0,0);glTexCoord2f(u1,v1);glVertex2f(float(width),0);
+        glTexCoord2f(u1,v0);glVertex2f(float(width),float(height));glTexCoord2f(u0,v0);glVertex2f(0,float(height));glEnd();glDisable(GL_TEXTURE_2D);
+        text(82,height*.53f,"수면 아래 1,100미터. 잊힌 마을에서 살아남으세요.",{.72f,.85f,.83f});
+        text(82,height*.58f,"중계기를 복구하고 구조 신호를 보내세요.",{.65f,.8f,.78f});
+        int hovered=mouseKnown?titleMenuChoice(float(mouseX),float(mouseY)):0;
+        for(int option=1;option<=2;++option){float y=height*(option==1?.68f:.78f);bool active=hovered==option;
+            rect(72,y,250,44,active?Color{.11f,.32f,.31f}:Color{.015f,.09f,.12f},.88f);
+            rect(72,y,4,44,active?Color{.91f,.79f,.42f}:Color{.35f,.78f,.7f});
+            text(93,y+29,option==1?(active?"> START":"START"):(active?"> EXIT":"EXIT"),active?Color{1.f,.94f,.72f}:Color{.84f,.95f,.9f},true);
+        }
+        return;
+    }
     if(world.mode==Mode::Extraction){
         float t=world.extractionTime;
         rect(0,0,static_cast<float>(width),86,{.01f,.04f,.055f},.88f);
@@ -721,10 +747,25 @@ void hud() {
     if(world.hurt>0)rect(0,0,static_cast<float>(width),static_cast<float>(height),{.6f,.1f,.05f},world.hurt*.4f);
     if(world.mode==Mode::Map)mapPanel(true);
     if(world.mode==Mode::Inventory)inventory();
-    if(showHelp){float x=width*.5f-310,y=height*.5f-180;rect(x,y,620,360,{.025f,.075f,.09f},.98f);text(x+30,y+40,"심해 마을 생존 안내",{.75f,.9f,.83f},true);
-        const char* lines[]={"건물 입구는 화면에서 보이는 두 벽 중 하나에 있습니다.","E로 선반·서랍·옷장·냉장고를 조사하세요. 빈 가구도 있습니다.","조명을 끄고 웅크려 숨으세요. 달리기와 공격은 소음을 냅니다.","마우스로 조준하세요. 왼쪽 클릭은 작살, Space는 근접 공격입니다.","마을 곳곳의 주황색 중계기를 고철 3개로 수리하세요.","도로로 구역들이 이어집니다. 외곽 바다에는 들어갈 수 없습니다.","대피소에서 산소·배터리를 보충하세요. 식량과 치료제는 한정됩니다.","중계기 3곳을 복구한 뒤 대피소에서 E를 눌러 구조를 요청하세요.","H / 도움말 닫기. 도움말을 읽는 동안 게임은 멈춥니다."};
-        for(int i=0;i<9;++i)text(x+30,y+80+i*28,lines[i]);}
-    if(world.mode==Mode::Title||world.mode==Mode::Paused||world.mode==Mode::Dead||world.mode==Mode::Won) {
+    if(showHelp){rect(0,0,static_cast<float>(width),static_cast<float>(height),{.005f,.025f,.04f},.76f);
+        bool roomy=width>=850;float w=std::min(780.f,width-30.f),h=std::min(530.f,height-30.f);
+        float x=(width-w)*.5f,y=(height-h)*.5f,row=roomy?31.f:25.f,cursor=y+(roomy?86.f:69.f);
+        rect(x,y,w,h,{.018f,.065f,.08f},.99f);rect(x,y,w,4,{.34f,.85f,.74f});
+        text(x+27,y+(roomy?42.f:34.f),"심해 마을 생존 안내",{.82f,1.f,.92f},true);
+        rect(x+24,y+(roomy?57.f:46.f),w-48,1,{.2f,.4f,.4f});
+        auto section=[&](const char* heading,const char* first,const char* second,const char* third){
+            rect(x+27,cursor-16,3,19,{.35f,.85f,.73f});text(x+40,cursor,heading,{.53f,.96f,.79f},true);cursor+=row;
+            for(const char* line:{first,second,third}){text(x+40,cursor,line,{.85f,.91f,.89f},roomy);cursor+=row;}
+            cursor+=roomy?10.f:5.f;
+        };
+        section("탐색과 이동","WASD 이동  ·  Shift 달리기  ·  C 웅크리기  ·  F 조명",
+            "E 상호작용: 가구 조사, 물자 줍기, 중계기 수리","대피소에서 산소와 배터리를 보충할 수 있습니다.");
+        section("전투와 물자","마우스 조준  ·  왼쪽 클릭 작살  ·  Space 근접 공격",
+            "Tab 가방과 장비  ·  1~4 물자 사용","0 무적  ·  7 레이드 시작  ·  8/9 이동 속도");
+        section("탈출 목표","고철 3개씩 사용해 중계기 3곳을 복구하세요.",
+            "대피소에서 E로 구조 요청 후 30초를 버티세요.","서쪽 선착장 발판에서 E를 눌러 출항하세요.");
+        text(x+27,y+h-21,"H 또는 Esc: 도움말 닫기",{.55f,.77f,.74f});}
+    if(!showHelp&&(world.mode==Mode::Title||world.mode==Mode::Paused||world.mode==Mode::Dead||world.mode==Mode::Won)) {
         rect(0,0,static_cast<float>(width),static_cast<float>(height),{.005f,.025f,.04f},.58f);float x=width*.5f-310,y=height*.5f-150;
         rect(x,y,620,300,{.02f,.065f,.08f},.97f);rect(x,y,620,3,{.29f,.75f,.69f});
         const char* title=world.mode==Mode::Title?"네레이드 / 버려진 심해 마을":world.mode==Mode::Paused?"탐사 일시 정지":world.mode==Mode::Dead?"신호 두절":"심연을 넘어 전해진 신호";
@@ -844,13 +885,25 @@ void refreshAim() {
     world.aimAt({cameraX+(sum+diff)*.5f,cameraZ+(sum-diff)*.5f});
 }
 void aim(int x,int y){if(capture)return;mouseX=x;mouseY=y;mouseKnown=true;}
-void mouse(int button,int state,int x,int y){aim(x,y);if(world.mode==Mode::Inventory&&equipmentPanel){equipmentPointer(button,state,x,y);return;}refreshAim();if(button==GLFW_MOUSE_BUTTON_LEFT&&state==GLFW_PRESS&&!showHelp)world.attack(true);}
+void mouse(int button,int state,int x,int y){aim(x,y);
+    if(world.mode==Mode::Title){if(button==GLFW_MOUSE_BUTTON_LEFT&&state==GLFW_PRESS){int choice=titleMenuChoice(float(x),float(y));
+        if(choice==1)startFromTitle();else if(choice==2&&gameWindow)glfwSetWindowShouldClose(gameWindow,GLFW_TRUE);}return;}
+    if(world.mode==Mode::Inventory&&equipmentPanel){equipmentPointer(button,state,x,y);return;}
+    refreshAim();if(button==GLFW_MOUSE_BUTTON_LEFT&&state==GLFW_PRESS&&!showHelp)world.attack(true);}
 void wheel(int,int dir,int,int){if(world.mode==Mode::Inventory&&equipmentPanel){gearScroll-=dir;float x,y,w,h;int rows;equipmentLayout(x,y,w,h,rows);gearScroll=std::max(0,std::min(GearCount-rows,gearScroll));return;}zoom=std::max(9.f,std::min(38.f,zoom-dir));}
 void reshape(int w,int h){draggedGear=draggedSlot=-1;width=std::max(1,w);height=std::max(1,h);glViewport(0,0,w,h);}
 void makeTexture() {
     unsigned char pixels[64*64*3];unsigned int seed=42;
     for(int i=0;i<64*64;++i){seed=seed*1664525u+1013904223u;unsigned char v=static_cast<unsigned char>(220+(seed>>24)%36);pixels[i*3]=pixels[i*3+1]=pixels[i*3+2]=v;}
     glGenTextures(1,&stone);glBindTexture(GL_TEXTURE_2D,stone);glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,64,64,0,GL_RGB,GL_UNSIGNED_BYTE,pixels);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    HBITMAP bitmap=static_cast<HBITMAP>(LoadImageW(nullptr,L"Assets\\NereidTitle.bmp",IMAGE_BITMAP,0,0,LR_LOADFROMFILE|LR_CREATEDIBSECTION));
+    if(bitmap){BITMAP data{};GetObject(bitmap,sizeof(data),&data);
+        if(data.bmBits&&data.bmBitsPixel==24){titleWidth=data.bmWidth;titleHeight=data.bmHeight;
+            glGenTextures(1,&titleTexture);glBindTexture(GL_TEXTURE_2D,titleTexture);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,titleWidth,titleHeight,0,GL_BGR,GL_UNSIGNED_BYTE,data.bmBits);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);}
+        DeleteObject(bitmap);}
 }
 }
 int RunSurvivalGame(int argc,char** argv) {
@@ -882,9 +935,9 @@ int RunSurvivalGame(int argc,char** argv) {
     std::string option=argc>1?argv[1]:"";
     benchmark=option=="--benchmark";if(benchmark)option="--capture-gameplay";
     bool equipmentCapture=option=="--capture-equipment"||option=="--capture-equipment-drag"||option=="--capture-equipment-small"||option=="--capture-equipment-armor"||option=="--capture-equipment-bare";
-    if(option=="--capture-equipment-small"){width=640;height=480;}
+    if(option=="--capture-equipment-small"||option=="--capture-help-small"){width=640;height=480;}
     bool tooltipCapture=option.size()==19&&option.compare(0,18,"--capture-tooltip-")==0&&option[18]>='0'&&option[18]<='5';
-    capture=option=="--capture-gameplay"||option=="--capture-map"||option=="--capture-ocean"||option=="--capture-side-door"||option=="--capture-house-door"||option=="--capture-utility"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||option=="--capture-extraction"||option=="--capture-boarding"||equipmentCapture||option=="--capture-equipped"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
+    capture=option=="--capture-gameplay"||option=="--capture-map"||option=="--capture-ocean"||option=="--capture-side-door"||option=="--capture-house-door"||option=="--capture-utility"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-help-small"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||option=="--capture-extraction"||option=="--capture-boarding"||equipmentCapture||option=="--capture-equipped"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
     world.reset();if(capture){world.mode=Mode::Playing;world.player={43,23};cameraX=43;cameraZ=35;zoom=36;}
     if(option=="--capture-map")world.mode=Mode::Map;
     if(option=="--capture-ocean"){world.player={26,153};cameraX=26;cameraZ=155;zoom=27;}
@@ -910,7 +963,7 @@ int RunSurvivalGame(int argc,char** argv) {
         for(int kind=0;kind<2;++kind)for(int v=0;v<4;++v){Vec p{37.f+v*2.f,18.5f+kind*2.5f};creatures.push_back({p,p,p,75,0,0,kind,v});}
         world.player={40,23};cameraX=40;cameraZ=20;zoom=7;
     }
-    if(option=="--capture-help")showHelp=true;
+    if(option=="--capture-help"||option=="--capture-help-small"){showHelp=true;world.mode=Mode::Paused;}
     if(option=="--capture-inventory")world.mode=Mode::Inventory;
     if(tooltipCapture){world.mode=Mode::Inventory;mouseKnown=true;mouseX=width/2-190;mouseY=height/2-230+80+(option[18]-'0')*49+20;}
     if(option=="--capture-title")world.mode=Mode::Title;
@@ -960,6 +1013,10 @@ int RunSurvivalGame(int argc,char** argv) {
         world.mode=Mode::Boarding;world.player=RESCUE_DOCK;
         onKey(gameWindow,GLFW_KEY_E,0,GLFW_PRESS,0);
         check(world.mode==Mode::Extraction,"GLFW E departs from the rescue pier");
+        world.mode=Mode::Title;mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,100,int(height*.68f+20));
+        check(world.mode==Mode::Playing,"title START click begins exploration");
+        world.mode=Mode::Title;mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,100,int(height*.78f+20));
+        check(glfwWindowShouldClose(gameWindow)==GLFW_TRUE,"title EXIT click closes the game");
         releaseGraphics();glfwDestroyWindow(gameWindow);gameWindow=nullptr;glfwTerminate();return failures?1:0;
     }
     lastTick=glfwGetTime();
