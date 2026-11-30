@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "SurvivalWorld.h"
+#include "VillageLayout.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -12,7 +13,7 @@ namespace abyss
 namespace {
 const float SIZE = static_cast<float>(WORLD_SIZE);
 constexpr float CHASE_BREAK_DISTANCE = 18.f;
-const Vec SHELTER{6,21}, WEST{1.6f,21}, EAST{WORLD_SIZE-1.6f,21};
+const Vec SHELTER{6,21};
 float clamp(float v) { return std::max(0.f, std::min(100.f, v)); }
 void building(District& d,float x,float z,float w,float depth,float h,const char* name,int style,BuildingKind type) {
     Building b{x,z,w,depth,h,name,style,type,{},{}};
@@ -116,37 +117,72 @@ const char* Furniture::name() const {
 }
 float distance(Vec a, Vec b) { return std::hypot(a.x-b.x,a.z-b.z); }
 void World::say(const std::string& s) { message=s; messageTime=4; }
+void World::toggleInvincible() {
+    invincible=!invincible;
+    if(invincible){health=oxygen=hunger=100;say("무적 모드 켜짐 / 0키로 해제");}
+    else say("무적 모드 해제");
+}
 void World::reset() {
     *this = World{};
     bag = {{2,2,1,1,2,8}};gearBag[Pipe]=gearBag[Speargun]=1;
-    const char* names[]={"01 / 침수 거주구","02 / 소금 시장","03 / 옛 산업시설"};
-    const char* subtitles[]={"네레이드 정착촌 / 수심 1,100m","버려진 상업구 / 수심 1,240m","압력 발전소 / 수심 1,480m"};
-    for(int i=0;i<3;++i) {
-        auto& d=districts[i]; d.name=names[i]; d.subtitle=subtitles[i]; d.relay={73,49};
+    const char* names[]={"네레이드 / 침수된 마을","북부 주거 중계기","중앙 공원 중계기"};
+    const char* subtitles[]={"주거지 · 중앙 공원 · 상업 및 연구 구역","",""};
+    for(int i=0;i<3;++i){districts[i].name=names[i];districts[i].subtitle=subtitles[i];}
+    districts[0].relay={108,63};districts[1].relay={66,80};districts[2].relay={134,123};
+    {
+        auto& d=districts[0]; const int i=0;
         building(d,9,3,12,14,3.6f,"거주동 07 / 침수 주택",i,BuildingKind::Home);
         building(d,26,3,12,14,4.4f,"네레이드 의료센터",i,BuildingKind::Clinic);
-        building(d,48,3,14,14,3.7f,"배급 상점 / 소금 시장",i,BuildingKind::Market);
-        building(d,67,3,12,14,5.1f,"압력 정비소",i,BuildingKind::Workshop);
-        building(d,8,28,14,16,4.1f,"거주동 12 / 가족 숙소",i,BuildingKind::Home);
-        building(d,26,28,12,16,4.8f,"해양 생물 연구소",i,BuildingKind::Lab);
-        building(d,48,28,14,16,5.7f,"침묵의 예배당",i,BuildingKind::Chapel);
-        building(d,67,28,12,16,4.6f,"동부 기계 공장",i,BuildingKind::Workshop);
-        building(d,8,55,14,15,4.2f,"잠수사 공동 숙소",i,BuildingKind::Home);
-        building(d,26,55,12,15,4.3f,"격리 진료소",i,BuildingKind::Clinic);
-        building(d,48,55,14,15,4.8f,"심층 관측 연구소",i,BuildingKind::Lab);
-        building(d,67,55,12,15,3.8f,"식료품 보관소",i,BuildingKind::Market);
-        building(d,10,75,10,6,2.8f,"급수 펌프동",i,BuildingKind::Utility);
-        building(d,29,75,8,6,2.6f,"변전 부속동",i,BuildingKind::Utility);
-        building(d,52,75,10,6,2.8f,"정비 창고",i,BuildingKind::Utility);
+        building(d,53,6,15,13,3.7f,"배급 상점 / 소금 시장",i,BuildingKind::Market);
+        building(d,87,8,12,14,5.1f,"압력 정비소",i,BuildingKind::Workshop);
+        building(d,8,44,13,15,4.1f,"거주동 12 / 가족 숙소",i,BuildingKind::Home);
+        building(d,31,48,12,14,4.8f,"해양 생물 연구소",i,BuildingKind::Lab);
+        building(d,101,40,11,15,4.6f,"동부 기계 공장",i,BuildingKind::Workshop);
+        building(d,16,82,13,14,4.2f,"잠수사 공동 숙소",i,BuildingKind::Home);
+        building(d,39,91,12,14,4.3f,"격리 진료소",i,BuildingKind::Clinic);
+        building(d,111,78,11,14,3.8f,"식료품 보관소",i,BuildingKind::Market);
+        building(d,12,120,9,6,2.8f,"급수 펌프동",i,BuildingKind::Utility);
+        building(d,59,126,9,7,2.6f,"변전 부속동",i,BuildingKind::Utility);
+        building(d,126,131,10,7,2.8f,"정비 창고",i,BuildingKind::Utility);
+        building(d,130,13,13,15,4.3f,"북동 주택가",i,BuildingKind::Home);
+        building(d,138,54,14,14,4.8f,"침수 창고",i,BuildingKind::Workshop);
+        building(d,93,119,12,15,4.6f,"관측소 별관",i,BuildingKind::Lab);
+        building(d,17,140,11,12,3.5f,"남서쪽 빈집",i,BuildingKind::Home);
+        building(d,120,102,13,14,4.2f,"폐쇄 진료소",i,BuildingKind::Clinic);
         for(int house=0;house<static_cast<int>(d.buildings.size());++house)furnish(d,house,i);
         d.drops={{{12,22},Knife},{{14,22},WorkJacket}};
-        d.props={{30,25,3.5f,1.5f,1.5f,5},{54,46,4,1.7f,1.6f,5},{4,34,1.5f,2,2,6},{4,37,1.5f,2,2,6},
-            {64,60,1.3f,1.3f,1,4},{24,58,1,2,1.2f,4},{67,73,8,.25f,1.3f,7},{4,57,.25f,10,1.3f,7}};
+        // Park furniture and abandoned vehicles form recognizable landmarks; all solid props join collision.
+        d.props={{30,25,3.5f,1.5f,1.5f,5},{4,34,1.5f,2,2,6},{4,37,1.5f,2,2,6},
+            {48,36,2.8f,1.5f,1.35f,8},{96,28,3.1f,1.5f,1.25f,8},
+            {72,96,2.8f,1.5f,1.2f,8},{114,70,3.2f,1.5f,1.3f,8},{37,112,2.8f,1.5f,1.1f,8},
+            {58,62,1.1f,1.1f,2.8f,9},{88,60,1.1f,1.1f,3.1f,9},{57,88,1.1f,1.1f,2.9f,9},{90,87,1.1f,1.1f,3.2f,9},
+            {63,66,2.1f,.6f,.8f,10},{85,84,2.1f,.6f,.8f,10},{70,86,2.1f,.6f,.8f,10},
+            {74,76,2.2f,2.2f,.65f,11},{5,115,.25f,10,1.3f,7}};
+        // Sparse sea-grown trees leave streets, doors and mission markers clear.
+        auto scatter=[](unsigned int value){value^=value>>16;value*=0x7feb352du;value^=value>>15;value*=0x846ca68bu;return value^(value>>16);};
+        for(int n=0;n<150;++n){float x=5.f+float(scatter(unsigned(n)+17u)%148),z=5.f+float(scatter(unsigned(n)+1091u)%148);
+            if(onVillageRoad(x,z,5)||x>53&&x<96&&z>53&&z<96)continue;
+            bool near=false;for(const auto& b:d.buildings)if(x>b.x-3&&x<b.x+b.w+3&&z>b.z-3&&z<b.z+b.d+5){near=true;break;}
+            for(const auto& relay:districts)if(distance({x,z},relay.relay)<4)near=true;
+            if(distance({x,z},SHELTER)<5)near=true;
+            for(const auto& p:d.props)if(x>p.x-2&&x<p.x+p.w+2&&z>p.z-2&&z<p.z+p.d+2){near=true;break;}
+            if(!near)d.props.push_back({x,z,.9f,.9f,2.2f+float(n%5)*.35f,9});}
+        const Vec groves[]={{18,111},{132,120},{137,35},{23,75},{77,143}};
+        for(int n=0;n<350;++n){int cluster=n%5,k=n/5;
+            float x=groves[cluster].x+float(scatter(unsigned(k)+unsigned(cluster)*701u)%45)-22;
+            float z=groves[cluster].z+float(scatter(unsigned(k)+unsigned(cluster)*701u+1531u)%45)-22;
+            if(x<4||z<4||x>WORLD_SIZE-5||z>WORLD_SIZE-5||onVillageRoad(x,z,4)||x>53&&x<97&&z>54&&z<98)continue;
+            bool near=false;for(const auto& b:d.buildings)if(x>b.x-2.5f&&x<b.x+b.w+2.5f&&z>b.z-2.5f&&z<b.z+b.d+4){near=true;break;}
+            for(const auto& relay:districts)if(distance({x,z},relay.relay)<4)near=true;
+            for(const auto& p:d.props)if(x>p.x-1.4f&&x<p.x+p.w+1.4f&&z>p.z-1.4f&&z<p.z+p.d+1.4f){near=true;break;}
+            if(!near)d.props.push_back({x,z,.85f,.85f,2.4f+float(k%6)*.3f,9});}
         for(const auto& prop:d.props)d.walls.push_back(prop);
         // Only outdoor salvage is loose; indoor items live in furniture, including empty containers.
-        d.caches={{{18.5f,23},Scrap,2},{{43,36},Battery,1},{{8,23},Air,1},{{43,62},Food,1}};
-        for(int j=0;j<14+i*3;++j) {
-            Vec p{24.f+static_cast<float>((j*7)%54),19.f+static_cast<float>(j%3)}; if(j>7)p={41.f+static_cast<float>(j%3),30.f+(j-8)*4.f};
+        d.caches={{{18.5f,23},Scrap,2},{{45,34},Battery,1},{{8,23},Air,1},{{54,72},Food,1},
+            {{92,31},Scrap,2},{{115,73},Battery,1},{{71,110},Scrap,2},{{126,122},Air,1}};
+        for(int j=0;j<36;++j) {
+            Vec p{24.f+static_cast<float>((j*17)%128),23.f+static_cast<float>((j*31)%127)};
+            if(j<8)p={24.f+static_cast<float>(j*6),19.f+static_cast<float>(j%3)};
             d.creatures.push_back({p,p,p,75.f+20*(j%2),0,0,j%2,(j/2+i)%4});
         }
     }
@@ -236,10 +272,8 @@ int World::nearbyFurniture() const {
 }
 std::string World::prompt() const {
     if(district==0&&distance(player,SHELTER)<2)return repairedCount()==3?"E / 구조 신호 보내기":"E / 대피소: 산소·배터리 보충";
-    if(district>0&&distance(player,WEST)<2)return "E / 이전 구역으로 이동";
-    if(district<2&&distance(player,EAST)<2)return "E / 다음 구역으로 이동";
     const auto& d=districts[district];
-    if(distance(player,d.relay)<2)return d.repaired?"중계기 가동 중":"E / 중계기 수리 [고철 3개]";
+    for(const auto& relay:districts)if(distance(player,relay.relay)<2)return relay.repaired?"중계기 가동 중":"E / 중계기 수리 [고철 3개]";
     for(const auto& drop:d.drops)if(!drop.taken&&distance(player,drop.p)<1.7f&&visible(player,drop.p))return std::string("E / 장비 줍기: ")+gearInfo(drop.gear).name;
     int nearby=nearbyFurniture();
     if(nearby>=0){const auto& f=d.furniture[nearby];return std::string(f.searched?"조사 완료 / ":"E / 조사하기: ")+f.name();}
@@ -252,13 +286,11 @@ void World::interact() {
         if(repairedCount()==3){mode=Mode::Won;return;}
         oxygen=battery=100;say("대피소 압축기 가동. 산소와 배터리를 보충했습니다.");return;
     }
-    if(district<2&&distance(player,EAST)<2){++district;player={3,21};say("압력 통로를 건넜습니다. 물자와 괴물의 상태는 유지됩니다.");return;}
-    if(district>0&&distance(player,WEST)<2){--district;player={WORLD_SIZE-3.f,21};say("이전 구역으로 돌아왔습니다.");return;}
     auto& d=districts[district];
-    if(distance(player,d.relay)<2) {
-        if(d.repaired){say("이미 가동 중인 중계기입니다.");return;}
+    for(auto& relay:districts)if(distance(player,relay.relay)<2) {
+        if(relay.repaired){say("이미 가동 중인 중계기입니다.");return;}
         if(bag[Scrap]<3){say("고철 3개가 필요합니다. 실내 수납 가구와 거리의 잔해를 조사하세요.");return;}
-        bag[Scrap]-=3;d.repaired=true;say("중계기 복구 완료. 3곳을 모두 수리하고 대피소에서 구조를 요청하세요.");return;
+        bag[Scrap]-=3;relay.repaired=true;say("중계기 복구 완료. 3곳을 모두 수리하고 대피소에서 구조를 요청하세요.");return;
     }
     for(auto& drop:d.drops)if(!drop.taken&&distance(player,drop.p)<1.7f&&visible(player,drop.p)){++gearBag[drop.gear];drop.taken=true;say(std::string("장비 획득: ")+gearInfo(drop.gear).name+" / Tab에서 장착");return;}
     int nearby=nearbyFurniture();
@@ -347,9 +379,10 @@ void World::update(float dt, Vec input, bool run) {
         playerBuilding=currentBuilding;
     }
     stamina=clamp(stamina+dt*(sprint?-17.f:11.f));
-    oxygen=clamp(oxygen-dt*(sprint?.55f:.20f));hunger=clamp(hunger-dt*.075f);
+    if(invincible)oxygen=hunger=100;
+    else{oxygen=clamp(oxygen-dt*(sprint?.55f:.20f));hunger=clamp(hunger-dt*.075f);}
     if(lamp){battery=clamp(battery-dt*.13f);if(battery<=0)lamp=false;}
-    if(oxygen<=0)health=clamp(health-dt*9);if(hunger<=0)health=clamp(health-dt*2);
+    if(!invincible){if(oxygen<=0)health=clamp(health-dt*9);if(hunger<=0)health=clamp(health-dt*2);}
     bool safe=district==0&&distance(player,SHELTER)<2.6f;
     for(auto& c:districts[district].creatures) {
         if(c.health<=0)continue;
@@ -387,16 +420,16 @@ void World::update(float dt, Vec input, bool run) {
             Vec v{(waypoint.x-c.p.x)/gd*std::min(step,gd),(waypoint.z-c.p.z)/gd*std::min(step,gd)};
             move(c.p,v,.3f);
         }
-        if(!safe&&d<1.1f&&c.bite<=0&&visible(c.p,player)){health=clamp(health-(c.kind==0?9.f:15.f)*(1-defense()/100.f));c.bite=1.3f;hurt=.3f;}
+        if(!safe&&d<1.1f&&c.bite<=0&&visible(c.p,player)){if(!invincible){health=clamp(health-(c.kind==0?9.f:15.f)*(1-defense()/100.f));hurt=.3f;}c.bite=1.3f;}
     }
-    if(health<=0)mode=Mode::Dead;
+    if(health<=0&&!invincible)mode=Mode::Dead;
 }
 std::string World::snapshot() const {
     std::ostringstream s;
     s<<"{\"type\":\"world_snapshot\",\"world\":{\"id\":\"nereid-survival\",\"name\":\"Nereid / Drowned Colony\",\"status\":\""<<(health<25?"critical":"healthy")
-     <<"\",\"active_stage_id\":\"district-"<<district<<"\",\"game_state\":\""<<(mode==Mode::Playing?"playing":"paused")<<"\",\"player\":{\"oxygen\":"<<int(oxygen)<<",\"power\":"<<int(battery)<<",\"hull\":"<<int(health)<<",\"collected_logs\":"<<repairedCount()<<"},\"stages\":[";
-    for(int i=0;i<3;++i){if(i)s<<",";s<<"{\"id\":\"district-"<<i<<"\",\"name\":\""<<districts[i].name<<"\",\"status\":\""<<(i==district?"healthy":"idle")<<"\",\"npcs\":[],\"mobs\":[";
-        for(size_t j=0;j<districts[i].creatures.size();++j){if(j)s<<",";const auto& c=districts[i].creatures[j];s<<"{\"id\":\"creature-"<<i<<"-"<<j<<"\",\"name\":\""<<(c.kind?"심해 기어다니는 자":"침수 추적자")<<"\",\"status\":\""<<(c.health<=0?"neutralized":(c.memory>0?"hunting":"roaming"))<<"\"}";}s<<"]}";}
+     <<"\",\"active_stage_id\":\"nereid-village\",\"game_state\":\""<<(mode==Mode::Playing?"playing":"paused")<<"\",\"player\":{\"oxygen\":"<<int(oxygen)<<",\"power\":"<<int(battery)<<",\"hull\":"<<int(health)<<",\"collected_logs\":"<<repairedCount()<<"},\"stages\":[";
+    s<<"{\"id\":\"nereid-village\",\"name\":\""<<districts[0].name<<"\",\"status\":\"healthy\",\"npcs\":[],\"mobs\":[";
+    for(size_t j=0;j<districts[0].creatures.size();++j){if(j)s<<",";const auto& c=districts[0].creatures[j];s<<"{\"id\":\"creature-"<<j<<"\",\"name\":\""<<(c.kind?"심해 기어다니는 자":"침수 추적자")<<"\",\"status\":\""<<(c.health<=0?"neutralized":(c.memory>0?"hunting":"roaming"))<<"\"}";}s<<"]}";
     s<<"],\"villages\":[{\"id\":\"nereid\",\"name\":\"Abandoned Nereid Colony\",\"status\":\"warning\",\"npcs\":[]}]}}";return s.str();
 }
 int RunTests() {
@@ -405,14 +438,15 @@ int RunTests() {
     World w;w.reset();w.mode=Mode::Playing;
     check(w.districts.size()==3&&w.bag[Air]==2,"initial survival state");
     check(w.blocked(0,{9,10})&&!w.blocked(0,{15,17}),"solid wall and open doorway");
+    check(w.blocked(0,{-1,80})&&w.blocked(0,{WORLD_SIZE+1.f,80}),"outer sea remains impassable");
     check(!w.visible({8,10},{11,10}),"walls block sight and attacks");
     w.player={8,23};w.interact();int air=w.bag[Air];w.interact();check(air==3&&w.bag[Air]==3,"loot cannot duplicate");
     w.oxygen=40;w.consume(Air);check(w.oxygen==100&&w.bag[Air]==2,"consumable and clamp");
     w.consume(Air);check(w.bag[Air]==2,"full resource preserves item");
     w.player=w.districts[0].relay;w.bag[Scrap]=2;w.interact();check(!w.districts[0].repaired,"repair cost enforced");
     w.bag[Scrap]=9;w.interact();check(w.districts[0].repaired&&w.bag[Scrap]==6,"relay repair");
-    w.player={WORLD_SIZE-1.6f,21};w.interact();check(w.district==1&&!w.blocked(1,w.player),"forward district travel");
-    w.player={1.6f,21};w.interact();check(w.district==0&&w.districts[0].caches[2].taken,"return preserves loot");
+    w.player={WORLD_SIZE-1.6f,21};w.interact();check(w.district==0,"world edge has no district teleport");
+    w.player={1.6f,21};w.interact();check(w.district==0&&w.districts[0].caches[2].taken,"loot remains in the continuous world");
     w.player={6,21};w.oxygen=5;w.interact();check(w.oxygen==100&&w.mode==Mode::Playing,"shelter refill and rescue gate");
     w.mode=Mode::Paused;w.update(.05f,{1,0},false);check(w.oxygen==100&&w.player.x==6,"pause freezes simulation");
     w.mode=Mode::Playing;w.player={19,21};w.facing={1,0};w.districts[0].creatures.clear();
@@ -450,8 +484,14 @@ int RunTests() {
     w.update(.05f,{0,0},false);
     check(w.districts[0].creatures[0].memory==0&&w.districts[0].creatures[0].indoorPursuitBuilding<0,"distance also ends indoor pursuit");
     w.oxygen=0;w.health=.1f;w.update(.05f,{0,0},false);check(w.mode==Mode::Dead,"oxygen depletion causes death");
+    w.reset();w.mode=Mode::Playing;w.health=12;w.oxygen=4;w.hunger=3;w.toggleInvincible();
+    check(w.invincible&&w.health==100&&w.oxygen==100&&w.hunger==100,"invincibility restores vital resources");
+    w.oxygen=w.hunger=0;w.districts[0].creatures={{{20.8f,21},{20.8f,21},{20.8f,21},75,0,0,0}};
+    w.player={20,21};w.update(.05f,{0,0},false);
+    check(w.mode==Mode::Playing&&w.health==100&&w.oxygen==100&&w.hunger==100&&w.hurt==0,"invincibility blocks creature and survival damage");
+    w.toggleInvincible();check(!w.invincible,"invincibility toggles off");
     w.reset();w.mode=Mode::Playing;for(auto& d:w.districts)d.repaired=true;w.interact();check(w.mode==Mode::Won,"three relays unlock rescue");
-    check(w.snapshot().find("district-2")!=std::string::npos,"monitor exposes all districts");
+    check(w.snapshot().find("nereid-village")!=std::string::npos,"monitor exposes one village stage");
     w.reset();w.mode=Mode::Playing;w.districts[0].creatures.clear();
     w.aimAt({30,21});
     for(int frame=0;frame<60;++frame)w.update(1.f/60,{0,1},false);
@@ -483,7 +523,7 @@ int RunTests() {
     w.player=storage(FurnitureKind::Wardrobe,0).access;auto beforeEmpty=w.bag;w.interact();
     check(w.bag==beforeEmpty&&storage(FurnitureKind::Wardrobe,0).searched,"empty wardrobe is searchable without rewards");
     w.player={WORLD_SIZE-1.6f,21};w.interact();w.player={1.6f,21};w.interact();
-    check(w.district==0&&w.districts[0].furniture[0].searched&&storage(FurnitureKind::Wardrobe,0).searched,"furniture search state survives district travel");
+    check(w.district==0&&w.districts[0].furniture[0].searched&&storage(FurnitureKind::Wardrobe,0).searched,"furniture search state persists across village");
     w.player={8,10};check(w.nearbyFurniture()==-1,"cannot search furniture through exterior wall");
     w.player=storage(FurnitureKind::Fridge,0).access;w.interact();check(w.bag[Food]==4,"fridge yields food");
     w.player=storage(FurnitureKind::Drawers,1).access;w.interact();check(w.bag[Medicine]==2,"medical drawers yield medicine");
@@ -505,7 +545,7 @@ int RunTests() {
     w.districts[0].creatures={{{10,10},{10,10},{10,10},75,0,0,0}};w.attack(false);
     check(w.districts[0].creatures[0].health==75,"expanded melee cannot pass through walls");
     w.reset();bool variations=true;
-    for(const auto& area:w.districts){bool seen[2][4]={};for(const auto& c:area.creatures)seen[c.kind][c.variant]=true;
+    {bool seen[2][4]={};for(const auto& c:w.districts[0].creatures)seen[c.kind][c.variant]=true;
         for(int kind=0;kind<2;++kind)for(int v=0;v<4;++v)variations=variations&&seen[kind][v];}
     check(variations,"both creature families spawn all four stable variants");
     w.reset();w.mode=Mode::Inventory;
@@ -522,7 +562,7 @@ int RunTests() {
     w.reset();w.mode=Mode::Playing;w.player={12,22};w.interact();w.interact();
     check(w.gearBag[Knife]==1&&w.districts[0].drops[0].taken,"ground equipment pickup cannot duplicate");
     w.equip(Knife);w.player={WORLD_SIZE-1.6f,21};w.interact();w.player={1.6f,21};w.interact();
-    check(w.equipped[MeleeSlot]==Knife&&w.gearBag[Knife]==1&&w.districts[0].drops[0].taken,"equipment and pickup state survive district travel");
+    check(w.equipped[MeleeSlot]==Knife&&w.gearBag[Knife]==1&&w.districts[0].drops[0].taken,"equipment and pickup state persist across village");
     w.reset();w.mode=Mode::Playing;auto& locker=storage(FurnitureKind::Wardrobe,1);int foundGear=locker.equipment[0];
     w.player=locker.access;w.interact();w.interact();check(w.gearBag[foundGear]==1&&locker.equipment.empty(),"furniture equipment loot transfers only once");
     w.reset();w.mode=Mode::Playing;w.player={20,21};w.facing={1,0};w.gearBag[Axe]=1;w.equip(Axe);
@@ -535,8 +575,8 @@ int RunTests() {
     w.districts[0].creatures={{{20.8f,21},{20.8f,21},{20.8f,21},75,0,0,0}};w.update(.01f,{0,0},false);
     check(std::abs(w.health-(100-9*.84f))<.001f,"clothing defense reduces actual monster damage");
     w.reset();check(w.gearBag[Axe]==0&&w.equipped[TopSlot]==-1&&w.equipped[MeleeSlot]==Pipe,"new game resets gear and restores starter weapons");
-    // Flood-fill the actual collision map: every supply, relay and exit must be reachable on foot.
-    for(int area=0;area<3;++area) {
+    // Flood-fill the actual collision map: supplies, all relays and rooms must be reachable on foot.
+    for(int area=0;area<1;++area) {
         constexpr int GRID=WORLD_SIZE*2;bool visited[GRID][GRID]={};std::queue<std::pair<int,int>> queue;
         queue.push({12,42});visited[12][42]=true;
         while(!queue.empty()) {
@@ -546,7 +586,8 @@ int RunTests() {
                 visited[x][z]=true;queue.push({x,z});}
         }
         auto reachable=[&](Vec p){int x=static_cast<int>(p.x*2),z=static_cast<int>(p.z*2);return visited[x][z];};
-        bool ok=reachable(w.districts[area].relay)&&reachable({1.5f,21})&&reachable({WORLD_SIZE-1.5f,21});
+        bool ok=reachable({1.5f,21})&&reachable({WORLD_SIZE-1.5f,21});
+        for(const auto& relay:w.districts)ok=ok&&reachable(relay.relay);
         for(const auto& c:w.districts[area].caches)ok=ok&&reachable(c.p);
         int scrap=0,empty=0;
         for(const auto& f:w.districts[area].furniture)if(f.searchable()){
@@ -558,9 +599,9 @@ int RunTests() {
         for(const auto& b:w.districts[area].buildings)for(const auto& r:b.rooms)
             rooms=rooms&&reachable({r.bounds.x+r.bounds.w*.5f,r.bounds.z+r.bounds.d*.5f});
         check(rooms,"every room reachable from shelter");
-        check(w.districts[area].buildings.size()==15,"twelve main buildings and three annexes");
-        check(ok,(std::string("all supplies and exits reachable / district ")+std::to_string(area+1)).c_str());
-        check(scrap>=3&&empty>0,(std::string("repair loot and empty containers / district ")+std::to_string(area+1)).c_str());
+        check(w.districts[area].buildings.size()==18,"scattered village buildings and annexes");
+        check(ok,"all supplies and relays reachable across village");
+        check(scrap>=9&&empty>0,"three relay repairs and empty containers");
     }
     return failures?1:0;
 }

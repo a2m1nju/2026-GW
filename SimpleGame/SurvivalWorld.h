@@ -8,7 +8,7 @@ namespace abyss
 {
 struct Vec { float x, z; };
 struct Box { float x, z, w, d, h; int kind; };
-constexpr int WORLD_SIZE=84;
+constexpr int WORLD_SIZE=160;
 constexpr float MELEE_REACH=2.3f;
 constexpr float MELEE_HALF_ANGLE=1.05f;
 enum class BuildingKind { Home, Clinic, Market, Workshop, Lab, Chapel, Utility };
@@ -81,7 +81,7 @@ struct World {
     float attackDuration = 0;
     float health = 100, oxygen = 100, hunger = 100, stamina = 100, battery = 100;
     float time = 0, cooldown = 0, hurt = 0, noise = 0, attackFx = 0, messageTime = 0;
-    bool lamp = true, crouch = false, sprint = false, moving = false;
+    bool lamp = true, crouch = false, sprint = false, moving = false, invincible = false;
     int district = 0, kills = 0;
     int playerBuilding = -1;
     Mode mode = Mode::Title;
@@ -95,6 +95,7 @@ struct World {
     void attack(bool ranged);
     void aimAt(Vec target);
     void consume(Item item);
+    void toggleInvincible();
     void say(const std::string& text);
     int repairedCount() const;
     std::string prompt() const;

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "SurvivalWorld.h"
+#include "VillageLayout.h"
 #include "GlfwRuntime.h"
 #include "PrimitiveMeshes.h"
 #include <windows.h>
@@ -22,7 +23,6 @@ int width=1440,height=900,frames=0;
 double lastTick=0;
 float cameraX=9,cameraZ=20,zoom=17,ambientTime=0,monitorTimer=0;
 bool held[256]={},arrows[4]={},capture=false,showHelp=false;
-int captureDistrict=0;
 bool benchmark=false;
 std::vector<double> benchmarkTimes;
 std::chrono::steady_clock::time_point benchmarkStart;
@@ -367,53 +367,128 @@ void ground() {
     int area=world.district;
     if(groundLists[area]){glCallList(groundLists[area]);return;}
     groundLists[area]=glGenLists(1);glNewList(groundLists[area],GL_COMPILE_AND_EXECUTE);
-    box(-6,-.65f,-6,WORLD_SIZE+12,.5f,WORLD_SIZE+12,{.065f,.14f,.17f});
+    box(0,-.65f,0,WORLD_SIZE,.5f,WORLD_SIZE,{.065f,.14f,.17f});
     for(int x=0;x<WORLD_SIZE;x+=2)for(int z=0;z<WORLD_SIZE;z+=2){
         float grain=((x*37+z*13)%17)*.0018f;
-        bool road=(z>=18&&z<=24)||(z>=46&&z<=52)||(x>=40&&x<=44);
-        box(static_cast<float>(x),-.1f,static_cast<float>(z),1.98f,.1f,1.98f,road?Color{.10f+grain,.18f+grain,.20f+grain}:Color{.22f+grain,.29f+grain,.28f+grain});
+        bool road=onVillageRoad(float(x+1),float(z+1));
+        bool park=x>=53&&x<=96&&z>=54&&z<=98;
+        bool path=park&&((x>=74&&x<=78)||(z>=76&&z<=80));
+        Color surface=road?Color{.105f+grain,.17f+grain,.18f+grain}:path?Color{.33f+grain,.39f+grain,.34f+grain}:park?Color{.11f+grain,.29f+grain,.21f+grain}:Color{.19f+grain,.27f+grain,.26f+grain};
+        box(static_cast<float>(x),-.1f,static_cast<float>(z),1.98f,.1f,1.98f,surface);
     }
-    for(int lane=0;lane<2;++lane){float zz=lane?49.f:21.f;
-        for(int x=1;x<WORLD_SIZE-1;x+=3)box(static_cast<float>(x),.012f,zz,1.35f,.012f,.08f,{.51f,.48f,.31f});
-        for(int x=0;x<WORLD_SIZE;++x){box(static_cast<float>(x),0,zz-3.3f,.96f,.13f,.23f,{.35f,.4f,.37f});box(static_cast<float>(x),0,zz+4,.96f,.13f,.23f,{.35f,.4f,.37f});}
-        for(int j=0;j<7;++j)box(39,.025f,zz-3+j,1.5f,.012f,.4f,{.45f,.48f,.42f});
+    for(const auto& road:VILLAGE_ROADS){
+        float dx=road.bx-road.ax,dz=road.bz-road.az,len=std::hypot(dx,dz);
+        for(float t=4;t<len-1;t+=5){float x=road.ax+dx*t/len,z=road.az+dz*t/len;
+            rod(x,.018f,z,x+dx/len*1.4f,.018f,z+dz/len*1.4f,.045f,{.50f,.46f,.30f});}
     }
-    for(int i=0;i<320;++i){float x=((i*173)%820)/10.f+.5f,z=((i*97)%820)/10.f+.5f;if(world.blocked(area,{x,z},.2f))continue;
+    for(int i=0;i<850;++i){float x=((i*173)%(WORLD_SIZE*10-20))/10.f+.5f,z=((i*97)%(WORLD_SIZE*10-20))/10.f+.5f;
+        if(world.blocked(area,{x,z},.2f)||onVillageRoad(x,z,1))continue;
         box(x,.025f,z,.15f+(i%3)*.1f,.09f,.22f,{.16f,.23f,.22f});
         if(i%4==0)rod(x,.04f,z,x+.7f,.045f,z+.6f,.016f,{.06f,.12f,.13f});
     }
     for(int i=0;i<WORLD_SIZE/3;++i){float v=i*3.f;
         box(v,0,.1f,2.7f,.7f+(i%3)*.4f,.5f,{.17f,.25f,.25f});box(v,0,WORLD_SIZE-.7f,2.7f,.6f,.5f,{.17f,.25f,.25f});
-        if(v>=18&&v<=24)continue;box(.1f,0,v,.5f,1.1f,2.7f,{.17f,.25f,.25f});box(WORLD_SIZE-.7f,0,v,.5f,1,2.7f,{.17f,.25f,.25f});}
+        box(.1f,0,v,.5f,1.1f,2.7f,{.17f,.25f,.25f});box(WORLD_SIZE-.7f,0,v,.5f,1,2.7f,{.17f,.25f,.25f});}
     glEndList();
 }
+float seaWave(float x,float z) {
+    return std::sin(x*.105f+ambientTime*.85f)*std::cos(z*.085f-ambientTime*.66f)
+        +.38f*std::sin((x+z)*.21f+ambientTime*1.24f);
+}
+void outerSea() {
+    // A low, animated sea floor surrounds the solid playable island. The village hides the center.
+    glDisable(GL_LIGHTING);glDisable(GL_TEXTURE_2D);
+    constexpr float step=8.f;
+    for(float z=-160.f;z<WORLD_SIZE+160.f;z+=step){
+        glBegin(GL_TRIANGLE_STRIP);
+        for(float x=-160.f;x<=WORLD_SIZE+160.f;x+=step)for(int side=0;side<2;++side){
+            float zz=z+side*step;
+            float wave=seaWave(x,zz);
+            float shimmer=.055f*wave+.025f*std::sin(x*.34f-zz*.27f+ambientTime*1.8f);
+            glColor3f(.04f+shimmer*.45f,.16f+shimmer,.22f+shimmer*1.35f);
+            glVertex3f(x,-.48f+wave*.16f,zz);
+        }
+        glEnd();
+    }
+    // Moving, broken highlights make the water readable without a repeating tile pattern.
+    glDepthMask(GL_FALSE);glLineWidth(1.5f);glBegin(GL_LINES);
+    for(int z=-85;z<WORLD_SIZE+85;z+=4)for(int x=-85;x<WORLD_SIZE+85;x+=4){
+        if(x>=-1&&x<=WORLD_SIZE+1&&z>=-1&&z<=WORLD_SIZE+1)continue;
+        unsigned int hash=unsigned(x+100)*73856093u^unsigned(z+100)*19349663u;
+        hash^=hash>>16;hash*=0x7feb352du;hash^=hash>>15;hash*=0x846ca68bu;hash^=hash>>16;
+        if(hash%5u>1u)continue;
+        float drift=.55f*std::sin(ambientTime*.9f+float(hash%29u));
+        float xx=float(x)+float((hash>>8)%29u)/10.f-1.4f+drift;
+        float zz=float(z)+float((hash>>14)%29u)/10.f-1.4f+drift*.4f;
+        float pulse=.5f+.5f*std::sin(ambientTime*1.35f+float(hash%37u));
+        glColor4f(.17f,.58f,.67f,.12f+.18f*pulse);
+        glVertex3f(xx,-.39f+seaWave(xx,zz)*.16f,zz);
+        float length=1.f+float((hash>>20)%17u)/10.f;
+        glVertex3f(xx+length,-.39f+seaWave(xx+length,zz+.4f*length)*.16f,zz+.4f*length);
+    }
+    glEnd();glLineWidth(1.f);glDepthMask(GL_TRUE);
+    glEnable(GL_TEXTURE_2D);glEnable(GL_LIGHTING);
+}
+void boundaryCurrent() {
+    glDisable(GL_LIGHTING);glDisable(GL_TEXTURE_2D);glDepthMask(GL_FALSE);
+    for(int band=0;band<3;++band){
+        glLineWidth(band==0?2.6f:1.4f);
+        for(int edge=0;edge<4;++edge){
+            glBegin(GL_LINE_STRIP);
+            for(int n=0;n<=WORLD_SIZE;n+=2){
+                float t=float(n),drift=.24f*std::sin(t*.22f+ambientTime*(1.2f+band*.24f));
+                float offset=.65f+band*1.12f+drift;
+                float pulse=.5f+.5f*std::sin(t*.14f-ambientTime*1.5f+band);
+                glColor4f(.12f+.12f*pulse,.44f+.18f*pulse,.53f+.16f*pulse,.25f-band*.055f);
+                if(edge==0)glVertex3f(t,-.25f,-offset);
+                else if(edge==1)glVertex3f(t,-.25f,WORLD_SIZE+offset);
+                else if(edge==2)glVertex3f(-offset,-.25f,t);
+                else glVertex3f(WORLD_SIZE+offset,-.25f,t);
+            }
+            glEnd();
+        }
+    }
+    glLineWidth(1.f);glDepthMask(GL_TRUE);glEnable(GL_TEXTURE_2D);glEnable(GL_LIGHTING);
+}
 void decor() {
-    for(int i=0;i<12;++i){lamp(5+i*6.5f,17.f,i%3==0);lamp(5+i*6.5f,53.f,i%3==1);}
-    for(int i=0;i<90;++i){float x=2.f+(i*11)%80,z=2.f+(i*17)%80;
-        if(world.blocked(world.district,{x,z},.5f)||(z>17&&z<26))continue;
+    for(const auto& road:VILLAGE_ROADS){float dx=road.bx-road.ax,dz=road.bz-road.az,len=std::hypot(dx,dz);
+        for(float t=12;t<len;t+=24)lamp(road.ax+dx*t/len-dz/len*4,road.az+dz*t/len+dx/len*4,t<20);}
+    for(int i=0;i<240;++i){float x=2.f+float((i*37)%(WORLD_SIZE-4)),z=2.f+float((i*53)%(WORLD_SIZE-4));
+        if(world.blocked(world.district,{x,z},.5f)||onVillageRoad(x,z,1))continue;
         for(int j=0;j<4;++j){float h=.5f+(i%4)*.25f;rod(x+j*.15f,0,z,x+j*.15f+std::sin(ambientTime+i)*.15f,h,z+.12f,.045f,{.08f,.27f,.2f});}
         if(i%4==0){ellipsoid(x,.25f,z,.35f,.22f,.4f,{.26f,.43f,.36f});glow(x,.05f,z,1,{.16f,.6f,.53f});}
     }
-    // Broken transmission lines and the remains of a submerged skyline beyond the seawall.
-    for(int i=0;i<10;++i){float x=4+i*8.f,h=6.f+(i%4)*3;
-        box(x,0,-7,5,h,4,{.07f,.14f,.17f});for(int j=1;j<int(h);j+=2)box(x+.5f,static_cast<float>(j),-2.95f,3.5f,.5f,.03f,{.08f,.24f,.28f});}
-    for(int i=0;i<8;++i){float x=12+i*8.f;rod(x,0,25.7f,x,4.5f,25.7f,.08f,{.17f,.24f,.24f});
-        for(int k=0;k<8;++k)rod(x+k,4.5f-std::sin(k*PI/8)*.7f,25.7f,x+k+1,4.5f-std::sin((k+1)*PI/8)*.7f,25.7f,.015f,{.08f,.14f,.15f});}
+    // The open sea beyond the perimeter stays clear of buildings.
+    for(int i=0;i<8;++i){float x=12+i*8.f;rod(x,0,51.7f,x,4.5f,51.7f,.08f,{.17f,.24f,.24f});
+        for(int k=0;k<8;++k)rod(x+k,4.5f-std::sin(k*PI/8)*.7f,51.7f,x+k+1,4.5f-std::sin((k+1)*PI/8)*.7f,51.7f,.015f,{.08f,.14f,.15f});}
     // Service pipes at the rear of the colony, with rusted collars and broken sections.
-    for(int i=0;i<10;++i)rod(4+i*7.5f,.65f,72.5f,10+i*7.5f,.65f,72.5f,.2f,{.36f,.25f,.14f});
+    for(int i=0;i<16;++i)rod(4+i*8.f,.65f,153.5f,10+i*8.f,.65f,153.5f,.2f,{.36f,.25f,.14f});
     auto& d=world.districts[world.district];
     for(const auto& p:d.props){
         if(p.kind==4){box(p.x,0,p.z,p.w,p.h,p.d,{.32f,.27f,.17f});for(int j=0;j<3;++j)box(p.x, .2f+j*.3f,p.z+p.d+.01f,p.w,.06f,.02f,{.17f,.22f,.21f});}
         if(p.kind==5){box(p.x,.25f,p.z,p.w,.65f,p.d,{.26f,.3f,.28f});box(p.x+.4f,.9f,p.z+.1f,1.5f,.7f,p.d-.2f,{.17f,.27f,.28f});box(p.x+.45f,1.15f,p.z+p.d+.01f,1.3f,.35f,.02f,{.025f,.09f,.12f});for(int j=0;j<4;++j)ellipsoid(p.x+.5f+(j%2)*(p.w-1),.3f,p.z+(j/2)*p.d,.32f,.32f,.15f,{.04f,.08f,.09f});}
         if(p.kind==6){rod(p.x+p.w*.5f,0,p.z+p.d*.5f,p.x+p.w*.5f,p.h,p.z+p.d*.5f,p.w*.5f,{.28f,.38f,.34f});rod(p.x+p.w*.5f,p.h,p.z+p.d*.5f,p.x+p.w*.5f,p.h+.5f,p.z+p.d*.5f,.12f,{.4f,.28f,.16f});}
         if(p.kind==7){for(float a=0;a<std::max(p.w,p.d);a+=.4f){float xx=p.x+(p.w>p.d?a:0),zz=p.z+(p.d>p.w?a:0);rod(xx,0,zz,xx,p.h,zz,.023f,{.27f,.34f,.31f});}rod(p.x,p.h*.7f,p.z,p.x+p.w,p.h*.7f,p.z+p.d,.035f,{.27f,.34f,.31f});}
+        if(p.kind==8){ // Rusted vehicle with cabin, windows and four wheels.
+            box(p.x,.28f,p.z,p.w,.65f,p.d,{.26f,.36f,.36f});
+            box(p.x+p.w*.22f,.92f,p.z+.12f,p.w*.54f,.48f,p.d-.24f,{.15f,.25f,.27f});
+            box(p.x+p.w*.28f,1.12f,p.z+p.d-.11f,p.w*.42f,.22f,.03f,{.38f,.56f,.57f});
+            for(int side=0;side<2;++side)for(int end=0;end<2;++end)
+                ellipsoid(p.x+(end?.76f:p.w-.76f),.28f,p.z+(side?-.03f:p.d+.03f),.32f,.33f,.13f,{.055f,.07f,.075f});
+        }
+        if(p.kind==9){ // Trunk and layered coral-like canopy.
+            rod(p.x+p.w*.5f,0,p.z+p.d*.5f,p.x+p.w*.5f,p.h,p.z+p.d*.5f,.18f,{.27f,.20f,.14f});
+            ellipsoid(p.x+p.w*.5f,p.h,p.z+p.d*.5f,1.15f,.8f,1.05f,{.13f,.35f,.26f});
+            ellipsoid(p.x+p.w*.5f-.55f,p.h-.25f,p.z+p.d*.5f+.35f,.72f,.65f,.75f,{.19f,.43f,.31f});
+        }
+        if(p.kind==10){box(p.x,.48f,p.z,p.w,.12f,p.d,{.30f,.24f,.17f});box(p.x,.75f,p.z,p.w,.45f,.12f,{.29f,.24f,.17f});for(int end=0;end<2;++end)box(p.x+(end?p.w-.2f:.05f),0,p.z+.1f,.14f,.52f,.14f,{.18f,.25f,.24f});}
+        if(p.kind==11){ellipsoid(p.x+p.w*.5f,.27f,p.z+p.d*.5f,1.2f,.2f,1.2f,{.25f,.48f,.43f});rod(p.x+p.w*.5f,.25f,p.z+p.d*.5f,p.x+p.w*.5f,1.2f,p.z+p.d*.5f,.06f,{.45f,.65f,.61f});}
     }
     for(const auto& drop:d.drops)if(!drop.taken){glPushMatrix();glTranslatef(drop.p.x,.28f,drop.p.z);gearModel(drop.gear);glPopMatrix();glow(drop.p.x,.05f,drop.p.z,.65f,{.65f,.52f,.2f});if(distance(drop.p,world.player)<3)label(drop.p.x,1.1f,drop.p.z,gearInfo(drop.gear).name,{.9f,.78f,.45f});}
     for(const auto& c:d.caches)if(!c.taken){itemModel(c.item,c.p.x,.05f,c.p.z);if(distance(c.p,world.player)<3)label(c.p.x-.3f,1.35f,c.p.z,itemInfo(c.item).name,{.7f,.86f,.66f});}
     int nearby=world.nearbyFurniture();if(nearby>=0){const auto& f=d.furniture[nearby];label(f.bounds.x,f.bounds.h+.45f,f.bounds.z+f.bounds.d,f.searched?"조사 완료":f.name(),{.7f,.86f,.66f});}
-    Vec r=d.relay;box(r.x-.6f,0,r.z-.45f,1.2f,1.9f,.9f,{.19f,.26f,.25f});box(r.x-.45f,1,r.z+.46f,.9f,.6f,.025f,d.repaired?Color{.2f,.8f,.6f}:Color{.65f,.32f,.13f});rod(r.x,1.9f,r.z,r.x,5,r.z,.055f,{.4f,.47f,.43f});rod(r.x-1,4,r.z,r.x+1,4,r.z,.04f,{.35f,.44f,.43f});label(r.x-.7f,2.3f,r.z,d.repaired?"중계기 가동 중":"신호 중계기",{.7f,.8f,.68f});
+    for(const auto& relay:world.districts){Vec r=relay.relay;box(r.x-.6f,0,r.z-.45f,1.2f,1.9f,.9f,{.19f,.26f,.25f});box(r.x-.45f,1,r.z+.46f,.9f,.6f,.025f,relay.repaired?Color{.2f,.8f,.6f}:Color{.65f,.32f,.13f});rod(r.x,1.9f,r.z,r.x,5,r.z,.055f,{.4f,.47f,.43f});rod(r.x-1,4,r.z,r.x+1,4,r.z,.04f,{.35f,.44f,.43f});label(r.x-.7f,2.3f,r.z,relay.repaired?"중계기 가동 중":"신호 중계기",{.7f,.8f,.68f});}
     if(world.district==0){box(4,0,18,3.3f,1.9f,1.7f,{.23f,.36f,.36f});box(4.3f,.6f,19.73f,1.6f,.9f,.05f,{.13f,.6f,.56f});rod(6.6f,0,19,6.6f,2.5f,19,.22f,{.52f,.56f,.45f});label(4,2.3f,19,"오르페우스 / 대피소",{.6f,.93f,.8f});glow(6,.05f,21,2.6f,{.16f,.63f,.56f});}
-    for(int side=0;side<2;++side){if((side==0&&world.district==0)||(side==1&&world.district==2))continue;float x=side?WORLD_SIZE-1.6f:1.6f;box(x-.25f,0,18.6f,.5f,3.5f,.5f,{.29f,.38f,.37f});box(x-.25f,0,23,.5f,3.5f,.5f,{.29f,.38f,.37f});box(x-.3f,3.2f,18.6f,.6f,.3f,4.9f,{.25f,.37f,.35f});label(x,3.8f,21,side?"다음 구역 >":"< 이전 구역",{.4f,.9f,.85f});glow(x,.04f,21,1.8f,{.15f,.64f,.62f});}
 }
 void water() {
     glDisable(GL_LIGHTING);glDisable(GL_TEXTURE_2D);glDepthMask(GL_FALSE);
@@ -522,15 +597,20 @@ void meter(float x,float y,const char* name,float value,Color c) {
     text(x,y,name);text(x+142,y,std::to_string(static_cast<int>(value)),c);rect(x,y+8,165,4,{.12f,.22f,.24f});rect(x,y+8,165*value/100,4,c);
 }
 void mapPanel(bool large) {
-    float s=large?336.f/WORLD_SIZE:126.f/WORLD_SIZE,mx=large?width*.5f-168:width-155.f,my=large?height*.5f-168:120.f;
-    rect(mx-12,my-30,WORLD_SIZE*s+24,WORLD_SIZE*s+55,{.025f,.075f,.09f},.95f);text(mx,my-12,large?"구역 지도 / M 닫기":"지도 / M",{.51f,.76f,.72f});
+    float panel=large?440.f:150.f,s=panel/WORLD_SIZE,mx=large?width*.5f-panel*.5f:width-panel-29.f,my=large?height*.5f-panel*.5f:120.f;
+    rect(mx-12,my-30,WORLD_SIZE*s+24,WORLD_SIZE*s+55,{.025f,.075f,.09f},.95f);text(mx,my-12,large?"마을 전체 지도 / M 닫기":"마을 지도 / M",{.51f,.76f,.72f});
+    rect(mx+53*s,my+54*s,44*s,44*s,{.12f,.37f,.25f});
+    rect(mx+74*s,my+54*s,4*s,44*s,{.43f,.48f,.39f});
+    rect(mx+53*s,my+76*s,44*s,4*s,{.43f,.48f,.39f});
+    glLineWidth(large?7.f:3.f);glBegin(GL_LINES);glColor3f(.35f,.42f,.39f);
+    for(const auto& road:VILLAGE_ROADS){glVertex2f(mx+road.ax*s,my+road.az*s);glVertex2f(mx+road.bx*s,my+road.bz*s);}
+    glEnd();glLineWidth(1.f);
     for(const auto& b:world.districts[world.district].buildings)rect(mx+b.x*s,my+b.z*s,b.w*s,b.d*s,{.23f,.36f,.36f});
     const auto& d=world.districts[world.district];for(const auto& c:d.caches)if(!c.taken)rect(mx+c.p.x*s-1,my+c.p.z*s-1,3,3,{.7f,.65f,.38f});
-    rect(mx+d.relay.x*s-3,my+d.relay.z*s-3,6,6,d.repaired?Color{.3f,.9f,.65f}:Color{.9f,.45f,.18f});
+    for(const auto& relay:world.districts)rect(mx+relay.relay.x*s-3,my+relay.relay.z*s-3,6,6,relay.repaired?Color{.3f,.9f,.65f}:Color{.9f,.45f,.18f});
+    for(const auto& p:d.props)if(p.kind==8||p.kind==9)rect(mx+p.x*s,my+p.z*s,std::max(2.f,p.w*s),std::max(2.f,p.d*s),p.kind==9?Color{.32f,.72f,.42f}:Color{.64f,.61f,.45f});
     rect(mx+world.player.x*s-3,my+world.player.z*s-3,6,6,{.6f,1,.92f});
-    if(world.district<2)rect(mx+(WORLD_SIZE-2)*s,my+20*s,2*s,2*s,{.3f,.68f,.75f});
-    if(world.district>0)rect(mx,my+20*s,2*s,2*s,{.3f,.68f,.75f});
-    if(large){text(mx-5,my+WORLD_SIZE*s+50,"청록: 위치·통로 / 노랑: 실외 물자 / 주황: 중계기");text(mx-5,my+WORLD_SIZE*s+75,"거주구  ↔  소금 시장  ↔  옛 산업시설");}
+    if(large){text(mx-5,my+WORLD_SIZE*s+50,"청록: 현재 위치 / 노랑: 물자 / 주황: 중계기");text(mx-5,my+WORLD_SIZE*s+75,"도로를 따라 주거지 · 공원 · 시설 구역을 탐험하세요");}
 }
 void hud() {
     glDisable(GL_FOG);glDisable(GL_LIGHTING);glDisable(GL_DEPTH_TEST);glDisable(GL_TEXTURE_2D);
@@ -547,16 +627,17 @@ void hud() {
     mapPanel(false);
     rect(20,height-96.f,width-40.f,76,{.018f,.052f,.065f},.94f);
     text(36,height-70.f,"WASD 이동   Shift 달리기   C 웅크리기   F 조명   E 상호작용   Space 근접 공격   마우스 왼쪽 작살",{.68f,.79f,.76f});
-    text(36,height-43.f,"1 산소 ["+std::to_string(world.bag[Air])+"]    2 식량 ["+std::to_string(world.bag[Food])+"]    3 치료제 ["+std::to_string(world.bag[Medicine])+"]    4 배터리 ["+std::to_string(world.bag[Battery])+"]    Tab 가방    M 지도    H 도움말    Esc 일시 정지");
+    text(36,height-43.f,"1 산소 ["+std::to_string(world.bag[Air])+"]    2 식량 ["+std::to_string(world.bag[Food])+"]    3 치료제 ["+std::to_string(world.bag[Medicine])+"]    4 배터리 ["+std::to_string(world.bag[Battery])+"]    0 무적    Tab 가방    M 지도    H 도움말    Esc 일시 정지");
     std::string prompt=world.prompt();
     if(!prompt.empty()){rect(width*.5f-230,height-152.f,460,34,{.035f,.13f,.14f},.95f);text(width*.5f-212,height-130.f,prompt,{.68f,.96f,.81f},true);}
     if(world.messageTime>0){rect(240,100,width-480.f,33,{.03f,.10f,.12f},.92f);text(255,121,world.message,{.74f,.82f,.7f});}
-    if(world.health<25||world.oxygen<20)text(36,406,"위험! 물자를 사용하거나 복귀하세요",{1,.45f,.3f});
+    if(world.invincible)text(36,406,"무적 모드 켜짐 [0]",{.5f,1.f,.85f});
+    else if(world.health<25||world.oxygen<20)text(36,406,"위험! 물자를 사용하거나 복귀하세요",{1,.45f,.3f});
     if(world.hurt>0)rect(0,0,static_cast<float>(width),static_cast<float>(height),{.6f,.1f,.05f},world.hurt*.4f);
     if(world.mode==Mode::Map)mapPanel(true);
     if(world.mode==Mode::Inventory)inventory();
     if(showHelp){float x=width*.5f-310,y=height*.5f-180;rect(x,y,620,360,{.025f,.075f,.09f},.98f);text(x+30,y+40,"심해 마을 생존 안내",{.75f,.9f,.83f},true);
-        const char* lines[]={"집 아래쪽 문으로 들어가면 지붕이 사라져 내부를 볼 수 있습니다.","E로 선반·서랍·옷장·냉장고를 조사하세요. 빈 가구도 있습니다.","조명을 끄고 웅크려 숨으세요. 달리기와 공격은 소음을 냅니다.","마우스로 조준하세요. 왼쪽 클릭은 작살, Space는 근접 공격입니다.","각 구역의 주황색 중계기를 고철 3개로 수리하세요.","동서쪽 압력 통로로 왕복할 수 있습니다. 물자는 재생성되지 않습니다.","대피소에서 산소·배터리를 보충하세요. 식량과 치료제는 한정됩니다.","중계기 3곳을 복구한 뒤 대피소에서 E를 눌러 구조를 요청하세요.","H / 도움말 닫기. 도움말을 읽는 동안 게임은 멈춥니다."};
+        const char* lines[]={"집 아래쪽 문으로 들어가면 지붕이 사라져 내부를 볼 수 있습니다.","E로 선반·서랍·옷장·냉장고를 조사하세요. 빈 가구도 있습니다.","조명을 끄고 웅크려 숨으세요. 달리기와 공격은 소음을 냅니다.","마우스로 조준하세요. 왼쪽 클릭은 작살, Space는 근접 공격입니다.","마을 곳곳의 주황색 중계기를 고철 3개로 수리하세요.","도로로 구역들이 이어집니다. 외곽 바다에는 들어갈 수 없습니다.","대피소에서 산소·배터리를 보충하세요. 식량과 치료제는 한정됩니다.","중계기 3곳을 복구한 뒤 대피소에서 E를 눌러 구조를 요청하세요.","H / 도움말 닫기. 도움말을 읽는 동안 게임은 멈춥니다."};
         for(int i=0;i<9;++i)text(x+30,y+80+i*28,lines[i]);}
     if(world.mode==Mode::Title||world.mode==Mode::Paused||world.mode==Mode::Dead||world.mode==Mode::Won) {
         rect(0,0,static_cast<float>(width),static_cast<float>(height),{.005f,.025f,.04f},.58f);float x=width*.5f-310,y=height*.5f-150;
@@ -567,7 +648,7 @@ void hud() {
         text(x+35,y+133,"집을 수색하고 괴물을 피하며 잠수복을 지키세요.");
         text(x+35,y+165,"신호 중계기 3곳을 수리하고 대피소로 돌아오세요.");
         text(x+35,y+225,world.mode==Mode::Paused?"Esc 계속하기    H 도움말    T 시작 화면":world.mode==Mode::Title?"아무 키나 눌러 탐사 시작":"Enter 새 탐사    T 시작 화면",{.56f,.86f,.73f});
-        text(x+35,y+264,"쿼터뷰 생존 탐사 / 서로 연결된 세 구역",{.37f,.6f,.61f});
+        text(x+35,y+264,"쿼터뷰 생존 탐사 / 하나로 이어진 마을",{.37f,.6f,.61f});
     }
 }
 void screenshot() {
@@ -587,7 +668,7 @@ void render() {
     glLightfv(GL_LIGHT0,GL_POSITION,pos);glLightfv(GL_LIGHT0,GL_DIFFUSE,diffuse);glLightModelfv(GL_LIGHT_MODEL_AMBIENT,ambient);
     glEnable(GL_FOG);GLfloat fog[]={.025f,.075f,.10f,1};glFogfv(GL_FOG_COLOR,fog);glFogi(GL_FOG_MODE,GL_EXP2);glFogf(GL_FOG_DENSITY,.012f);
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,stone);
-    ground();for(const auto& b:world.districts[world.district].buildings)drawBuilding(b);decor();
+    outerSea();ground();boundaryCurrent();for(const auto& b:world.districts[world.district].buildings)drawBuilding(b);decor();
     for(size_t i=0;i<world.districts[world.district].creatures.size();++i)monster(world.districts[world.district].creatures[i],static_cast<int>(i));
     diver();attackEffects();water();hud();
     if(capture&&++frames>=(benchmark?360:3)){screenshot();glfwSetWindowShouldClose(gameWindow,GLFW_TRUE);}
@@ -625,6 +706,7 @@ void key(unsigned char k,int,int) {
     if(world.mode==Mode::Dead||world.mode==Mode::Won){if(k==13){world.reset();world.mode=Mode::Playing;}if(k=='t')world.mode=Mode::Title;return;}
     if(k=='h'){if(world.mode==Mode::Playing||world.mode==Mode::Paused)showHelp=!showHelp;return;}
     if(showHelp){if(k==27)showHelp=false;return;}
+    if(k=='0'){world.toggleInvincible();return;}
     if(k==27){world.mode=world.mode==Mode::Playing?Mode::Paused:Mode::Playing;std::fill(held,held+256,false);return;}
     if(world.mode==Mode::Paused){if(k=='t')world.mode=Mode::Title;return;}
     if(k=='\t'){world.mode=world.mode==Mode::Inventory?Mode::Playing:Mode::Inventory;return;}
@@ -687,9 +769,10 @@ int RunSurvivalGame(int argc,char** argv) {
     bool equipmentCapture=option=="--capture-equipment"||option=="--capture-equipment-drag"||option=="--capture-equipment-small"||option=="--capture-equipment-armor"||option=="--capture-equipment-bare";
     if(option=="--capture-equipment-small"){width=640;height=480;}
     bool tooltipCapture=option.size()==19&&option.compare(0,18,"--capture-tooltip-")==0&&option[18]>='0'&&option[18]<='5';
-    capture=option=="--capture-gameplay"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||equipmentCapture||option=="--capture-equipped"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
-    captureDistrict=argc>1&&std::string(argv[1])=="--capture-stage-two"?1:0;
-    world.reset();if(capture){world.mode=Mode::Playing;world.district=captureDistrict;world.player={43,23};cameraX=43;cameraZ=35;zoom=36;}
+    capture=option=="--capture-gameplay"||option=="--capture-map"||option=="--capture-ocean"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||equipmentCapture||option=="--capture-equipped"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
+    world.reset();if(capture){world.mode=Mode::Playing;world.player={43,23};cameraX=43;cameraZ=35;zoom=36;}
+    if(option=="--capture-map")world.mode=Mode::Map;
+    if(option=="--capture-ocean"){world.player={26,153};cameraX=26;cameraZ=155;zoom=27;}
     if(option=="--capture-interior"||option=="--capture-search"){world.player={15,13};cameraX=15;cameraZ=10;zoom=10;
         if(option=="--capture-search"){world.player=world.districts[0].furniture[0].access;world.interact();}}
     if(option=="--capture-clinic"||option=="--capture-lab"){const auto& b=world.districts[0].buildings[option=="--capture-clinic"?1:5];world.player={b.x+b.w*.5f,b.z+b.d*.7f};cameraX=b.x+b.w*.5f;cameraZ=b.z+b.d*.5f;zoom=11;}
@@ -738,6 +821,9 @@ int RunSurvivalGame(int argc,char** argv) {
         world.mode=Mode::Playing;
         onKey(gameWindow,GLFW_KEY_W,0,GLFW_PRESS,0);check(held['w'],"GLFW movement press");
         onKey(gameWindow,GLFW_KEY_W,0,GLFW_RELEASE,0);check(!held['w'],"GLFW movement release");
+        onKey(gameWindow,GLFW_KEY_0,0,GLFW_PRESS,0);check(world.invincible,"GLFW 0 enables invincibility");
+        onKey(gameWindow,GLFW_KEY_0,0,GLFW_RELEASE,0);onKey(gameWindow,GLFW_KEY_0,0,GLFW_PRESS,0);
+        check(!world.invincible,"GLFW 0 disables invincibility");
         onKey(gameWindow,GLFW_KEY_TAB,0,GLFW_PRESS,0);check(world.mode==Mode::Inventory,"GLFW Tab mapping");
         onKey(gameWindow,GLFW_KEY_TAB,0,GLFW_REPEAT,0);check(world.mode==Mode::Inventory,"repeat does not toggle UI");
         onKey(gameWindow,GLFW_KEY_TAB,0,GLFW_RELEASE,0);onKey(gameWindow,GLFW_KEY_TAB,0,GLFW_PRESS,0);
