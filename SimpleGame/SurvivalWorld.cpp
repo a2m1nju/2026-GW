@@ -5,6 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <iomanip>
+#include <cstdint>
+#include <iterator>
 #include <random>
 #include <sstream>
 #include <queue>
@@ -158,6 +161,8 @@ void World::adjustSpeed(int direction) {
 void World::reset(unsigned int seed) {
     *this = World{};
     if(seed==0)seed=static_cast<unsigned int>(std::chrono::high_resolution_clock::now().time_since_epoch().count())^std::random_device{}();
+    if(seed==0)seed=1;
+    worldSeed=seed;
     std::mt19937 rng(seed);
     dropRng.seed(seed^0x9e3779b9u);
     bag = {{2,2,1,1,2,8}};gearBag[Pipe]=gearBag[Speargun]=1;
@@ -593,6 +598,116 @@ void World::update(float dt, Vec input, bool run) {
     if(health<=0&&!invincible){mode=Mode::Dead;return;}
     if(mode==Mode::Raid&&raidTime>=30.f){mode=Mode::Boarding;say("구조선 오르페우스 도착! 서쪽 선착장으로 가서 E로 탑승하세요.");}
 }
+bool World::save(std::ostream& out) const {
+    Mode active=mode==Mode::Paused||mode==Mode::Inventory||mode==Mode::Map?pausedFrom:mode;
+    if(active!=Mode::Playing&&active!=Mode::Raid&&active!=Mode::Boarding)return false;
+    std::ostringstream buffer;std::ostream& data=buffer;
+    data<<std::setprecision(9)<<"NEREID_SAVE 1 "<<worldSeed<<'\n';
+    data<<int(active)<<' '<<district<<' '<<playerBuilding<<' '<<kills<<' '<<speedStep<<' '
+       <<lamp<<' '<<crouch<<' '<<invincible<<'\n';
+    data<<player.x<<' '<<player.z<<' '<<facing.x<<' '<<facing.z<<'\n';
+    data<<health<<' '<<oxygen<<' '<<hunger<<' '<<stamina<<' '<<battery<<' '
+       <<time<<' '<<raidTime<<' '<<cooldown<<' '<<noise<<'\n';
+    for(int value:bag)data<<value<<' ';data<<'\n';
+    for(int value:gearBag)data<<value<<' ';data<<'\n';
+    for(int value:equipped)data<<value<<' ';data<<'\n';
+    for(const auto& d:districts){
+        data<<d.repaired<<' '<<d.caches.size()<<' '<<d.drops.size()<<' '<<d.furniture.size()<<' '<<d.creatures.size()<<'\n';
+        for(const auto& c:d.caches)data<<c.p.x<<' '<<c.p.z<<' '<<int(c.item)<<' '<<c.count<<' '<<c.taken<<'\n';
+        for(const auto& drop:d.drops)data<<drop.p.x<<' '<<drop.p.z<<' '<<drop.gear<<' '<<drop.taken<<'\n';
+        for(const auto& f:d.furniture){
+            data<<f.searched<<' '<<f.contents.size()<<' '<<f.equipment.size();
+            for(const auto& loot:f.contents)data<<' '<<int(loot.item)<<' '<<loot.count;
+            for(int gear:f.equipment)data<<' '<<gear;
+            data<<'\n';
+        }
+        for(const auto& c:d.creatures)
+            data<<c.p.x<<' '<<c.p.z<<' '<<c.home.x<<' '<<c.home.z<<' '<<c.target.x<<' '<<c.target.z<<' '
+               <<c.health<<' '<<c.memory<<' '<<c.bite<<' '<<c.kind<<' '<<c.variant<<' '
+               <<c.indoorPursuitBuilding<<' '<<c.searchTime<<' '<<c.searchAnchor.x<<' '<<c.searchAnchor.z<<'\n';
+    }
+    data<<dropRng<<'\n';
+    const std::string payload=buffer.str();
+    std::uint64_t hash=14695981039346656037ull;
+    for(unsigned char byte:payload){hash^=byte;hash*=1099511628211ull;}
+    out<<payload<<"NEREID_END "<<hash<<'\n';
+    return bool(out);
+}
+bool World::load(std::istream& in) {
+    const std::string input((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+    if(input.size()>2*1024*1024||input.empty()||input.back()!='\n')return false;
+    const size_t marker=input.rfind("NEREID_END ");
+    if(marker==std::string::npos||marker==0||input[marker-1]!='\n')return false;
+    std::istringstream trailer(input.substr(marker));std::string endTag;std::uint64_t expected=0;
+    if(!(trailer>>endTag>>expected)||endTag!="NEREID_END")return false;
+    const std::string payload=input.substr(0,marker);
+    std::uint64_t hash=14695981039346656037ull;
+    for(unsigned char byte:payload){hash^=byte;hash*=1099511628211ull;}
+    if(hash!=expected)return false;
+    std::istringstream parsed(payload);std::istream& data=parsed;
+    std::string magic;int version=0;unsigned int seed=0;
+    if(!(data>>magic>>version>>seed)||magic!="NEREID_SAVE"||version!=1||seed==0)return false;
+    World restored;restored.reset(seed);
+    int active=0,lampValue=0,crouchValue=0,invincibleValue=0;
+    if(!(data>>active>>restored.district>>restored.playerBuilding>>restored.kills>>restored.speedStep
+           >>lampValue>>crouchValue>>invincibleValue))return false;
+    if(active<int(Mode::Playing)||active>int(Mode::Boarding)||restored.district<0||restored.district>=3
+       ||restored.speedStep< -2||restored.speedStep>8||restored.kills<0)return false;
+    restored.mode=static_cast<Mode>(active);restored.pausedFrom=restored.mode;
+    restored.lamp=lampValue!=0;restored.crouch=crouchValue!=0;restored.invincible=invincibleValue!=0;
+    if(!(data>>restored.player.x>>restored.player.z>>restored.facing.x>>restored.facing.z
+           >>restored.health>>restored.oxygen>>restored.hunger>>restored.stamina>>restored.battery
+           >>restored.time>>restored.raidTime>>restored.cooldown>>restored.noise))return false;
+    for(int& value:restored.bag)if(!(data>>value)||value<0||value>100000)return false;
+    for(int& value:restored.gearBag)if(!(data>>value)||value<0||value>100000)return false;
+    for(int& value:restored.equipped)if(!(data>>value)||value< -1||value>=GearCount)return false;
+    auto validPoint=[](Vec p){return std::isfinite(p.x)&&std::isfinite(p.z)&&p.x>=-10&&p.x<=WORLD_SIZE+10&&p.z>=-10&&p.z<=WORLD_SIZE+10;};
+    if(!validPoint(restored.player)||!std::isfinite(restored.facing.x)||!std::isfinite(restored.facing.z)
+       ||!std::isfinite(restored.health)||restored.health<=0||restored.health>100
+       ||!std::isfinite(restored.oxygen)||restored.oxygen<0||restored.oxygen>100
+       ||!std::isfinite(restored.hunger)||restored.hunger<0||restored.hunger>100
+       ||!std::isfinite(restored.stamina)||restored.stamina<0||restored.stamina>100
+       ||!std::isfinite(restored.battery)||restored.battery<0||restored.battery>100
+       ||!std::isfinite(restored.time)||restored.time<0||!std::isfinite(restored.raidTime)||restored.raidTime<0
+       ||!std::isfinite(restored.cooldown)||!std::isfinite(restored.noise))return false;
+    for(auto& d:restored.districts){
+        int repaired=0;size_t caches=0,drops=0,furniture=0,creatures=0;
+        if(!(data>>repaired>>caches>>drops>>furniture>>creatures)||caches>1000||drops>1000
+           ||furniture!=d.furniture.size()||creatures!=d.creatures.size())return false;
+        d.repaired=repaired!=0;d.caches.clear();d.drops.clear();
+        for(size_t n=0;n<caches;++n){Cache c{};int item=0,taken=0;
+            if(!(data>>c.p.x>>c.p.z>>item>>c.count>>taken)||!validPoint(c.p)||item<0||item>=ItemCount||c.count<0||c.count>100000)return false;
+            c.item=static_cast<Item>(item);c.taken=taken!=0;d.caches.push_back(c);}
+        for(size_t n=0;n<drops;++n){GearDrop drop{};int taken=0;
+            if(!(data>>drop.p.x>>drop.p.z>>drop.gear>>taken)||!validPoint(drop.p)||drop.gear<0||drop.gear>=GearCount)return false;
+            drop.taken=taken!=0;d.drops.push_back(drop);}
+        for(auto& f:d.furniture){int searched=0;size_t contents=0,equipment=0;
+            if(!(data>>searched>>contents>>equipment)||contents>ItemCount||equipment>GearCount)return false;
+            f.searched=searched!=0;f.contents.clear();f.equipment.clear();
+            for(size_t n=0;n<contents;++n){int item=0,count=0;
+                if(!(data>>item>>count)||item<0||item>=ItemCount||count<0||count>100000)return false;
+                f.contents.push_back({static_cast<Item>(item),count});}
+            for(size_t n=0;n<equipment;++n){int gear=0;if(!(data>>gear)||gear<0||gear>=GearCount)return false;f.equipment.push_back(gear);}
+        }
+        for(auto& c:d.creatures){
+            if(!(data>>c.p.x>>c.p.z>>c.home.x>>c.home.z>>c.target.x>>c.target.z
+                 >>c.health>>c.memory>>c.bite>>c.kind>>c.variant>>c.indoorPursuitBuilding
+                 >>c.searchTime>>c.searchAnchor.x>>c.searchAnchor.z)
+               ||!validPoint(c.p)||!validPoint(c.home)||!validPoint(c.target)
+               ||!std::isfinite(c.health)||c.health< -1000||c.health>200
+               ||!std::isfinite(c.memory)||c.memory<0||!std::isfinite(c.bite)
+               ||!std::isfinite(c.searchTime)||c.searchTime<0)return false;
+            c.path.clear();c.pathIndex=0;c.repath=0;
+        }
+    }
+    if(!(data>>restored.dropRng))return false;
+    restored.alarmFlow.clear();restored.alarmFlowTimer=0;
+    restored.attackFx=0;restored.attackKind=AttackKind::None;
+    restored.moving=restored.sprint=false;
+    restored.say("저장된 탐사를 이어갑니다.");
+    *this=std::move(restored);
+    return true;
+}
 std::string World::snapshot() const {
     std::ostringstream s;
     s<<"{\"type\":\"world_snapshot\",\"world\":{\"id\":\"nereid-survival\",\"name\":\"Nereid / Drowned Colony\",\"status\":\""<<(health<25?"critical":"healthy")
@@ -606,6 +721,28 @@ int RunTests() {
     auto check=[&](bool ok,const char* name){std::cout<<(ok?"PASS ":"FAIL ")<<name<<"\n";if(!ok)++failures;};
     World w;w.reset(12345);w.mode=Mode::Playing;
     check(w.districts.size()==3&&w.bag[Air]==2,"initial survival state");
+    World checkpoint;checkpoint.reset(4242);checkpoint.mode=Mode::Raid;checkpoint.raidTime=12.5f;
+    checkpoint.player={48.5f,60.5f};checkpoint.bag[Scrap]=8;checkpoint.gearBag[Axe]=1;
+    checkpoint.equipped[MeleeSlot]=Axe;checkpoint.districts[1].repaired=true;
+    checkpoint.districts[0].caches[0].taken=true;
+    checkpoint.districts[0].furniture[0].searched=true;checkpoint.districts[0].furniture[0].contents.clear();
+    checkpoint.districts[0].creatures[0].health=-12;checkpoint.districts[0].creatures[1].p={49,61};
+    checkpoint.districts[0].drops.push_back({{48,60},Knife});
+    std::stringstream savedStream;bool wroteCheckpoint=checkpoint.save(savedStream);
+    World resumed;bool readCheckpoint=resumed.load(savedStream);
+    check(wroteCheckpoint&&readCheckpoint&&resumed.worldSeed==4242&&resumed.mode==Mode::Raid
+          &&resumed.raidTime==12.5f&&resumed.player.x==48.5f&&resumed.bag[Scrap]==8
+          &&resumed.equipped[MeleeSlot]==Axe&&resumed.districts[1].repaired
+          &&resumed.districts[0].caches[0].taken&&resumed.districts[0].furniture[0].searched
+          &&resumed.districts[0].creatures[0].health==-12&&resumed.districts[0].drops.back().gear==Knife
+          &&resumed.districts[0].relay.x==checkpoint.districts[0].relay.x
+          &&resumed.dropRng()==checkpoint.dropRng(),"save restores raid, random village, loot, equipment and creatures");
+    std::string partial=savedStream.str().substr(0,savedStream.str().size()/2);
+    std::istringstream broken(partial);float preservedX=resumed.player.x;
+    check(!resumed.load(broken)&&resumed.player.x==preservedX,"incomplete save does not overwrite the current world");
+    std::string damaged=savedStream.str();damaged[damaged.find("NEREID_SAVE")]='X';
+    std::istringstream corrupt(damaged);
+    check(!resumed.load(corrupt)&&resumed.player.x==preservedX,"corrupt save checksum is rejected before loading");
     auto supplies=[&](const World& world){std::ostringstream out;const auto& area=world.districts[0];
         for(const auto& c:area.caches)out<<c.p.x<<','<<c.p.z<<','<<int(c.item)<<','<<c.count<<';';
         for(const auto& drop:area.drops)out<<'G'<<drop.p.x<<','<<drop.p.z<<','<<drop.gear<<';';

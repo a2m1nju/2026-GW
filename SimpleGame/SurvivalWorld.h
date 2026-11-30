@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include <array>
 #include <cstddef>
+#include <iosfwd>
 #include <random>
 #include <string>
 #include <vector>
@@ -92,11 +93,14 @@ struct World {
     Mode pausedFrom = Mode::Playing;
     int speedStep = 0;
     int district = 0, kills = 0;
+    unsigned int worldSeed = 0;
     std::mt19937 dropRng;
     int playerBuilding = -1;
     Mode mode = Mode::Title;
     std::string message;
     void reset(unsigned int seed = 0);
+    bool save(std::ostream& out) const;
+    bool load(std::istream& in);
     bool blocked(int area, Vec p, float radius = .28f) const;
     bool visible(Vec from, Vec to) const;
     void move(Vec& p, Vec delta, float radius = .28f);

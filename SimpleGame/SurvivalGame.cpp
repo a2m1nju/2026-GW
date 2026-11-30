@@ -5,6 +5,8 @@
 #include "PrimitiveMeshes.h"
 #include <windows.h>
 #include <winhttp.h>
+#include <mfapi.h>
+#include <mfplay.h>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -15,6 +17,9 @@
 #include <map>
 #pragma comment(lib,"opengl32.lib")
 #pragma comment(lib,"winhttp.lib")
+#pragma comment(lib,"mfplay.lib")
+#pragma comment(lib,"mfplat.lib")
+#pragma comment(lib,"mfuuid.lib")
 
 namespace {
 using namespace abyss;
@@ -22,6 +27,135 @@ World world;
 int width=1440,height=900,frames=0;
 double lastTick=0;
 float cameraX=9,cameraZ=20,zoom=17,ambientTime=0,monitorTimer=0;
+IMFPMediaPlayer* musicPlayer=nullptr;
+bool musicCom=false,musicMf=false;
+float musicPoll=0;
+enum SoundEffect { HarpoonSound, MeleeSound, BoatSound, SearchSound, SoundCount };
+struct SoundPlayer { IMFPMediaPlayer* player=nullptr; bool pending=false; };
+SoundPlayer soundPlayers[SoundCount];
+const wchar_t* soundFiles[SoundCount]={L"Assets\\HarpoonShot.mp3",L"Assets\\MeleeStrike.mp3",L"Assets\\RescueBoat.mp3",L"Assets\\ContainerOpen.mp3"};
+const float soundMix[SoundCount]={.55f,.55f,.5f,.275f};
+int musicLevel=100,effectsLevel=100;
+bool showAudioSettings=false;
+int audioSliderDrag=-1,audioSelected=0;
+bool persistAudioSettings=true;
+std::wstring audioSettingsOverride;
+std::wstring saveFileOverride;
+float autoSaveTimer=0;
+std::string saveNotice;
+std::wstring audioSettingsFile(){
+    if(!audioSettingsOverride.empty())return audioSettingsOverride;
+    wchar_t local[MAX_PATH]={};DWORD size=GetEnvironmentVariableW(L"LOCALAPPDATA",local,MAX_PATH);
+    if(size==0||size>=MAX_PATH)return L"";
+    std::wstring folder=std::wstring(local)+L"\\Nereid";
+    CreateDirectoryW(folder.c_str(),nullptr);
+    return folder+L"\\audio.ini";
+}
+void loadAudioSettings(){
+    std::wstring file=audioSettingsFile();if(file.empty())return;
+    musicLevel=std::max(0,std::min(100,int(GetPrivateProfileIntW(L"audio",L"music",100,file.c_str()))));
+    effectsLevel=std::max(0,std::min(100,int(GetPrivateProfileIntW(L"audio",L"effects",100,file.c_str()))));
+}
+void saveAudioSettings(){
+    if(!persistAudioSettings)return;
+    std::wstring file=audioSettingsFile();if(file.empty())return;
+    WritePrivateProfileStringW(L"audio",L"music",std::to_wstring(musicLevel).c_str(),file.c_str());
+    WritePrivateProfileStringW(L"audio",L"effects",std::to_wstring(effectsLevel).c_str(),file.c_str());
+}
+std::wstring gameSaveFile(){
+    if(!saveFileOverride.empty())return saveFileOverride;
+    wchar_t local[MAX_PATH]={};DWORD size=GetEnvironmentVariableW(L"LOCALAPPDATA",local,MAX_PATH);
+    if(size==0||size>=MAX_PATH)return L"";
+    std::wstring folder=std::wstring(local)+L"\\Nereid";
+    CreateDirectoryW(folder.c_str(),nullptr);
+    return folder+L"\\save.dat";
+}
+bool hasGameSave(){std::wstring path=gameSaveFile();DWORD flags=path.empty()?INVALID_FILE_ATTRIBUTES:GetFileAttributesW(path.c_str());return flags!=INVALID_FILE_ATTRIBUTES&&!(flags&FILE_ATTRIBUTE_DIRECTORY);}
+bool saveCurrentGame(){
+    std::ostringstream out;if(!world.save(out))return false;
+    std::string data=std::to_string(zoom)+"\n"+out.str();
+    std::wstring path=gameSaveFile();if(path.empty())return false;
+    std::wstring temporary=path+L".tmp";
+    HANDLE file=CreateFileW(temporary.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(file==INVALID_HANDLE_VALUE)return false;
+    DWORD written=0;bool okay=WriteFile(file,data.data(),static_cast<DWORD>(data.size()),&written,nullptr)!=0
+        &&written==data.size()&&FlushFileBuffers(file)!=0;
+    CloseHandle(file);
+    if(okay)okay=MoveFileExW(temporary.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    if(!okay)DeleteFileW(temporary.c_str());else autoSaveTimer=0;
+    return okay;
+}
+bool loadCurrentGame(){
+    std::wstring path=gameSaveFile();if(path.empty())return false;
+    HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(file==INVALID_HANDLE_VALUE)return false;
+    LARGE_INTEGER length{};bool okay=GetFileSizeEx(file,&length)!=0&&length.QuadPart>0&&length.QuadPart<2*1024*1024;
+    std::string data;if(okay){data.resize(static_cast<size_t>(length.QuadPart));DWORD read=0;
+        okay=ReadFile(file,&data[0],static_cast<DWORD>(data.size()),&read,nullptr)!=0&&read==data.size();}
+    CloseHandle(file);if(!okay)return false;
+    std::istringstream in(data);World restored;float savedZoom=17;
+    if(!(in>>savedZoom)||!std::isfinite(savedZoom)||savedZoom<9||savedZoom>38)return false;
+    std::string firstLine;std::getline(in,firstLine);
+    if(!restored.load(in))return false;
+    world=std::move(restored);zoom=savedZoom;cameraX=world.player.x;cameraZ=world.player.z;
+    autoSaveTimer=0;showAudioSettings=false;
+    return true;
+}
+void clearGameSave(){std::wstring path=gameSaveFile();if(!path.empty())DeleteFileW(path.c_str());}
+void applyAudioVolumes(){
+    if(musicPlayer)musicPlayer->SetVolume(.0875f*musicLevel/100.f);
+    for(int i=0;i<SoundCount;++i)if(soundPlayers[i].player)
+        soundPlayers[i].player->SetVolume(soundMix[i]*effectsLevel/100.f);
+}
+bool audioPath(const wchar_t* file,wchar_t (&path)[MAX_PATH]){
+    GetModuleFileNameW(nullptr,path,MAX_PATH);
+    wchar_t* slash=wcsrchr(path,L'\\');if(!slash)return false;
+    return wcscpy_s(slash+1,MAX_PATH-(slash+1-path),file)==0;
+}
+void startMusic(){
+    wchar_t path[MAX_PATH]={};if(!audioPath(L"Assets\\MainTheme.mp3",path))return;
+    HRESULT hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);musicCom=SUCCEEDED(hr);
+    if(FAILED(hr)){std::cerr<<"BGM COM error "<<std::hex<<hr<<std::dec<<"\n";return;}
+    hr=MFStartup(MF_VERSION);musicMf=SUCCEEDED(hr);
+    if(FAILED(hr)){std::cerr<<"BGM Media Foundation error "<<std::hex<<hr<<std::dec<<"\n";return;}
+    if(GetFileAttributesW(path)!=INVALID_FILE_ATTRIBUTES){
+        hr=MFPCreateMediaPlayer(path,TRUE,MFP_OPTION_NONE,nullptr,nullptr,&musicPlayer);
+        if(FAILED(hr))std::cerr<<"BGM player error "<<std::hex<<hr<<std::dec<<"\n";
+        else applyAudioVolumes();
+    }else std::cerr<<"BGM file missing\n";
+    for(int i=0;i<SoundCount;++i){
+        if(!audioPath(soundFiles[i],path)||GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES){std::cerr<<"Sound file missing: "<<i<<"\n";continue;}
+        hr=MFPCreateMediaPlayer(path,FALSE,MFP_OPTION_NONE,nullptr,nullptr,&soundPlayers[i].player);
+        if(FAILED(hr))std::cerr<<"Sound player error "<<i<<" "<<std::hex<<hr<<std::dec<<"\n";
+        else applyAudioVolumes();
+    }
+}
+void playSound(SoundEffect effect){soundPlayers[effect].pending=true;}
+void stopSound(SoundEffect effect){auto& sound=soundPlayers[effect];sound.pending=false;if(sound.player)sound.player->Stop();}
+void updateSounds(){
+    for(auto& sound:soundPlayers){
+        if(!sound.pending||!sound.player)continue;
+        MFP_MEDIAPLAYER_STATE state{};
+        if(FAILED(sound.player->GetState(&state))||state==MFP_MEDIAPLAYER_STATE_EMPTY)continue;
+        sound.pending=false;
+        if(state==MFP_MEDIAPLAYER_STATE_PLAYING)sound.player->Stop();
+        PROPVARIANT start{};start.vt=VT_I8;start.hVal.QuadPart=0;
+        sound.player->SetPosition(GUID_NULL,&start);
+        sound.player->Play();
+    }
+}
+void updateMusic(float dt){
+    updateSounds();
+    if(!musicPlayer)return;
+    musicPoll+=dt;if(musicPoll<1.f)return;musicPoll=0;
+    MFP_MEDIAPLAYER_STATE state{};
+    if(SUCCEEDED(musicPlayer->GetState(&state))&&state==MFP_MEDIAPLAYER_STATE_STOPPED){
+        PROPVARIANT start{};start.vt=VT_I8;start.hVal.QuadPart=0;
+        musicPlayer->SetPosition(GUID_NULL,&start);musicPlayer->Play();}
+}
+void stopMusic(){for(auto& sound:soundPlayers){if(sound.player){sound.player->Shutdown();sound.player->Release();sound.player=nullptr;}sound.pending=false;}
+    if(musicPlayer){musicPlayer->Shutdown();musicPlayer->Release();musicPlayer=nullptr;}
+    if(musicMf){MFShutdown();musicMf=false;}if(musicCom){CoUninitialize();musicCom=false;}}
 bool held[256]={},arrows[4]={},capture=false,showHelp=false;
 bool benchmark=false;
 std::vector<double> benchmarkTimes;
@@ -673,9 +807,43 @@ void meter(float x,float y,const char* name,float value,Color c) {
 }
 int titleMenuChoice(float x,float y) {
     if(x<72||x>322)return 0;
-    if(y>=height*.68f&&y<height*.68f+44)return 1;
-    if(y>=height*.78f&&y<height*.78f+44)return 2;
+    for(int option=1;option<=4;++option){float top=height-235.f+(option-1)*52.f;
+        if(y>=top&&y<top+44)return option;}
     return 0;
+}
+float audioPanelX(){return width*.5f-260.f;}
+float audioPanelY(){return height*.5f-165.f;}
+float audioBarY(int row){return audioPanelY()+(row==0?112.f:190.f);}
+void audioSettingsPanel(){
+    float x=audioPanelX(),y=audioPanelY();
+    rect(0,0,float(width),float(height),{.005f,.018f,.028f},.78f);
+    rect(x,y,520,330,{.015f,.06f,.075f},.99f);rect(x,y,520,4,{.36f,.83f,.74f});
+    text(x+38,y+43,"소리 설정",{.83f,.98f,.9f},true);
+    const char* labels[2]={"배경음악","효과음"};
+    for(int row=0;row<2;++row){int level=row==0?musicLevel:effectsLevel;float bar=audioBarY(row);
+        text(x+50,bar-19,labels[row],{.76f,.9f,.84f},true);
+        text(x+411,bar-19,std::to_string(level)+"%",{.88f,.83f,.53f},true);
+        rect(x+50,bar,415,9,{.1f,.24f,.26f});
+        rect(x+50,bar,415*level/100.f,9,{.36f,.82f,.73f});
+        rect(x+50+415*level/100.f-6,bar-6,12,21,{.86f,.94f,.8f});
+    }
+    text(x+50,y+238,"마우스로 조절하거나 방향키로 5%씩 변경",{.51f,.71f,.69f});
+    rect(x+335,y+266,140,43,{.09f,.26f,.27f});
+    text(x+373,y+294,"돌아가기",{.85f,.95f,.87f},true);
+}
+void setAudioLevel(int row,float pointerX){
+    int level=std::max(0,std::min(100,int(std::lround((pointerX-audioPanelX()-50.f)*100.f/415.f))));
+    if(row==0)musicLevel=level;else effectsLevel=level;
+    audioSelected=row;applyAudioVolumes();
+}
+void audioSettingsPointer(int button,int state,int x,int y){
+    if(button!=GLFW_MOUSE_BUTTON_LEFT)return;
+    if(state==GLFW_RELEASE){if(audioSliderDrag>=0)saveAudioSettings();audioSliderDrag=-1;return;}
+    float left=audioPanelX(),top=audioPanelY();
+    if(x>=left+335&&x<left+475&&y>=top+266&&y<top+309){showAudioSettings=false;return;}
+    for(int row=0;row<2;++row)if(x>=left+35&&x<left+480&&y>=audioBarY(row)-15&&y<audioBarY(row)+28){
+        audioSliderDrag=row;setAudioLevel(row,float(x));return;
+    }
 }
 void mapPanel(bool large) {
     float panel=large?440.f:150.f,s=panel/WORLD_SIZE,mx=large?width*.5f-panel*.5f:width-panel-29.f,my=large?height*.5f-panel*.5f:120.f;
@@ -705,14 +873,21 @@ void hud() {
         glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,titleTexture);color({1,1,1});glBegin(GL_QUADS);
         glTexCoord2f(u0,v1);glVertex2f(0,0);glTexCoord2f(u1,v1);glVertex2f(float(width),0);
         glTexCoord2f(u1,v0);glVertex2f(float(width),float(height));glTexCoord2f(u0,v0);glVertex2f(0,float(height));glEnd();glDisable(GL_TEXTURE_2D);
-        text(82,height*.53f,"수면 아래 1,100미터. 잊힌 마을에서 살아남으세요.",{.72f,.85f,.83f});
-        text(82,height*.58f,"중계기를 복구하고 구조 신호를 보내세요.",{.65f,.8f,.78f});
+        text(82,height*(height<650?.44f:.53f),"수면 아래 1,100미터. 잊힌 마을에서 살아남으세요.",{.72f,.85f,.83f});
+        text(82,height*(height<650?.5f:.58f),"중계기를 복구하고 구조 신호를 보내세요.",{.65f,.8f,.78f});
         int hovered=mouseKnown?titleMenuChoice(float(mouseX),float(mouseY)):0;
-        for(int option=1;option<=2;++option){float y=height*(option==1?.68f:.78f);bool active=hovered==option;
+        for(int option=1;option<=4;++option){float y=height-235.f+(option-1)*52.f;bool active=hovered==option;
             rect(72,y,250,44,active?Color{.11f,.32f,.31f}:Color{.015f,.09f,.12f},.88f);
             rect(72,y,4,44,active?Color{.91f,.79f,.42f}:Color{.35f,.78f,.7f});
-            text(93,y+29,option==1?(active?"> START":"START"):(active?"> EXIT":"EXIT"),active?Color{1.f,.94f,.72f}:Color{.84f,.95f,.9f},true);
+            const char* label=option==1?"START":option==2?"CONTINUE":option==3?"SOUND":"EXIT";
+            text(93,y+29,std::string(active?"> ":"")+label,option==2&&!hasGameSave()?Color{.42f,.54f,.53f}:active?Color{1.f,.94f,.72f}:Color{.84f,.95f,.9f},true);
         }
+        if(hasGameSave()){
+            text(340,height-235.f+29,"새 탐사는 기존 저장을 덮어씁니다.",{.67f,.76f,.66f});
+            text(340,height-235.f+81,"저장된 탐사에서 이어하기",{.56f,.83f,.75f});
+        }
+        if(!saveNotice.empty())text(82,height-12.f,saveNotice,{.86f,.73f,.53f});
+        if(showAudioSettings)audioSettingsPanel();
         return;
     }
     if(world.mode==Mode::Extraction){
@@ -736,7 +911,7 @@ void hud() {
     else text(36,365,"공격 준비 완료",{.5f,.73f,.68f});
     mapPanel(false);
     rect(20,height-96.f,width-40.f,76,{.018f,.052f,.065f},.94f);
-    text(36,height-70.f,"WASD 이동   Shift 달리기   C 웅크리기   F 조명   E 상호작용   Space 근접 공격   마우스 왼쪽 작살",{.68f,.79f,.76f});
+    text(36,height-70.f,"WASD 이동   Shift 달리기   C 웅크리기   F 조명   E 상호작용   Space 근접 공격   마우스 왼쪽 작살   F5 저장",{.68f,.79f,.76f});
     text(36,height-43.f,"1 산소 ["+std::to_string(world.bag[Air])+"]    2 식량 ["+std::to_string(world.bag[Food])+"]    3 치료제 ["+std::to_string(world.bag[Medicine])+"]    4 배터리 ["+std::to_string(world.bag[Battery])+"]    7 레이드    8/9 속도    0 무적    Tab 가방    M 지도    H 도움말    Esc 일시 정지");
     std::string prompt=world.prompt();
     if(!prompt.empty()){rect(width*.5f-230,height-152.f,460,34,{.035f,.13f,.14f},.95f);text(width*.5f-212,height-130.f,prompt,{.68f,.96f,.81f},true);}
@@ -773,9 +948,14 @@ void hud() {
         text(x+35,y+101,world.mode==Mode::Won?"세 중계기가 응답합니다. 오르페우스가 구조 신호를 수신했습니다.":world.mode==Mode::Dead?"잠수복이 기능을 잃었습니다. 심해 마을에 또 하나의 흔적이 남습니다.":"수면 아래 1,100미터. 버려진 정착촌에서 살아남으세요.");
         text(x+35,y+133,world.mode==Mode::Won?"괴물들의 추격을 피해 선착장에서 구조선에 탑승했습니다.":"집을 수색하고 괴물을 피하며 잠수복을 지키세요.");
         text(x+35,y+165,world.mode==Mode::Won?"네레이드는 다시 어둠 속으로 가라앉습니다.":"신호 중계기 3곳을 수리하고 대피소로 돌아오세요.");
-        text(x+35,y+225,world.mode==Mode::Paused?"Esc 계속하기    H 도움말    T 시작 화면":world.mode==Mode::Title?"아무 키나 눌러 탐사 시작":"Enter 새 탐사    T 시작 화면",{.56f,.86f,.73f});
-        text(x+35,y+264,"쿼터뷰 생존 탐사 / 하나로 이어진 마을",{.37f,.6f,.61f});
+        text(x+35,y+(world.mode==Mode::Paused?205.f:225.f),world.mode==Mode::Paused?"Esc 계속하기    H 도움말    T 시작 화면    F5 저장":world.mode==Mode::Title?"아무 키나 눌러 탐사 시작":"Enter 새 탐사    T 시작 화면",{.56f,.86f,.73f});
+        if(world.mode==Mode::Paused){
+            rect(x+35,y+218,174,39,{.09f,.26f,.27f});text(x+51,y+244,"소리 설정 [S]",{.85f,.95f,.87f},true);
+            rect(x+222,y+218,160,39,{.09f,.26f,.27f});text(x+253,y+244,"게임 저장",{.85f,.95f,.87f},true);
+        }
+        text(x+35,y+284,world.mode==Mode::Paused&&!saveNotice.empty()?saveNotice:"쿼터뷰 생존 탐사 / 하나로 이어진 마을",{.37f,.6f,.61f});
     }
+    if(showAudioSettings)audioSettingsPanel();
 }
 void screenshot() {
     const int stride=(width*3+3)&~3;std::vector<unsigned char> pixels(stride*height);glPixelStorei(GL_PACK_ALIGNMENT,4);glReadPixels(0,0,width,height,GL_BGR,GL_UNSIGNED_BYTE,pixels.data());
@@ -833,11 +1013,17 @@ void postMonitor(std::string body) {
     WinHttpSetTimeouts(session,100,100,100,100);HINTERNET connection=WinHttpConnect(session,L"127.0.0.1",8765,0);
     if(connection){HINTERNET req=WinHttpOpenRequest(connection,L"POST",L"/api/messages",nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,0);if(req){const wchar_t* headers=L"Content-Type: application/json\r\n";if(WinHttpSendRequest(req,headers,static_cast<DWORD>(wcslen(headers)),const_cast<char*>(body.data()),static_cast<DWORD>(body.size()),static_cast<DWORD>(body.size()),0))WinHttpReceiveResponse(req,nullptr);WinHttpCloseHandle(req);}WinHttpCloseHandle(connection);}WinHttpCloseHandle(session);
 }
+void finishEnding(){if(world.mode==Mode::Won){clearGameSave();world.mode=Mode::Title;stopSound(BoatSound);}}
 void idle() {
     double now=glfwGetTime();float dt=static_cast<float>(std::min(.05,now-lastTick));lastTick=now;if(benchmark)dt=0;ambientTime+=dt;
+    updateMusic(dt);
     if(!capture&&!showHelp){Vec v{static_cast<float>((held['d']||arrows[3])-(held['a']||arrows[2])),static_cast<float>((held['s']||arrows[1])-(held['w']||arrows[0]))};
         bool focused=glfwGetWindowAttrib(gameWindow,GLFW_FOCUSED)!=0;
         if(focused)world.update(dt,v,platform::ShiftDown(gameWindow));else {std::fill(held,held+256,false);std::fill(arrows,arrows+4,false);if(world.mode==Mode::Playing||world.mode==Mode::Raid||world.mode==Mode::Boarding){world.pausedFrom=world.mode;world.mode=Mode::Paused;}}
+    }
+    finishEnding();
+    if(world.mode==Mode::Playing||world.mode==Mode::Raid||world.mode==Mode::Boarding){
+        autoSaveTimer+=dt;if(autoSaveTimer>=30.f)saveCurrentGame();
     }
     float targetX=world.player.x,targetZ=world.player.z;
     if(capture){targetX=cameraX;targetZ=cameraZ;}
@@ -850,21 +1036,29 @@ void idle() {
 void startFromTitle() {
     world.reset();world.mode=Mode::Playing;cameraX=world.player.x;cameraZ=world.player.z;
     std::fill(held,held+256,false);std::fill(arrows,arrows+4,false);
-    showHelp=false;draggedGear=draggedSlot=-1;
+    showHelp=showAudioSettings=false;audioSliderDrag=-1;draggedGear=draggedSlot=-1;
+    saveNotice.clear();autoSaveTimer=0;saveCurrentGame();
 }
+void continueFromTitle(){
+    if(loadCurrentGame()){showHelp=false;mouseKnown=false;draggedGear=draggedSlot=-1;saveNotice.clear();}
+    else saveNotice="저장된 탐사를 불러올 수 없습니다.";
+}
+void saveWithNotice(){saveNotice=saveCurrentGame()?"탐사 저장 완료":"탐사를 저장할 수 없습니다.";}
 void key(unsigned char k,int,int) {
     if(k=='\t'||k=='g'||k=='G'||k==27||k=='m'||k=='M')draggedGear=draggedSlot=-1;
     if(k>='A'&&k<='Z')k+=32;held[k]=true;
-    if(world.mode==Mode::Title){startFromTitle();return;}
-    if(world.mode==Mode::Dead||world.mode==Mode::Won){if(k==13){world.reset();world.mode=Mode::Playing;}if(k=='t')world.mode=Mode::Title;return;}
+    if(showAudioSettings){if(k==27||k=='s'){showAudioSettings=false;audioSliderDrag=-1;}return;}
+    if(world.mode==Mode::Title){if(k=='s')showAudioSettings=true;else if(k=='c')continueFromTitle();else startFromTitle();return;}
+    if(world.mode==Mode::Won){finishEnding();return;}
+    if(world.mode==Mode::Dead){if(k==13){world.reset();world.mode=Mode::Playing;}if(k=='t')world.mode=Mode::Title;return;}
     if(world.mode==Mode::Extraction)return;
     if(k=='h'){if(world.mode==Mode::Playing||world.mode==Mode::Paused)showHelp=!showHelp;return;}
     if(showHelp){if(k==27)showHelp=false;return;}
     if(k=='0'){world.toggleInvincible();return;}
     if(k=='7'&&world.mode==Mode::Playing){world.startShelterRaid(true);cameraX=world.player.x;cameraZ=world.player.z;return;}
     if((k=='8'||k=='9')&&(world.mode==Mode::Playing||world.mode==Mode::Raid||world.mode==Mode::Boarding)){world.adjustSpeed(k=='9'?1:-1);return;}
-    if(k==27){if(world.mode==Mode::Paused)world.mode=world.pausedFrom;else if(world.mode==Mode::Playing||world.mode==Mode::Raid||world.mode==Mode::Boarding){world.pausedFrom=world.mode;world.mode=Mode::Paused;}std::fill(held,held+256,false);return;}
-    if(world.mode==Mode::Paused){if(k=='t')world.mode=Mode::Title;return;}
+    if(k==27){if(world.mode==Mode::Paused)world.mode=world.pausedFrom;else if(world.mode==Mode::Playing||world.mode==Mode::Raid||world.mode==Mode::Boarding){world.pausedFrom=world.mode;world.mode=Mode::Paused;saveCurrentGame();}std::fill(held,held+256,false);return;}
+    if(world.mode==Mode::Paused){if(k=='s')showAudioSettings=true;else if(k=='t'){saveCurrentGame();world.mode=Mode::Title;}return;}
     if(k=='\t'){if(world.mode==Mode::Raid||world.mode==Mode::Boarding)return;world.mode=world.mode==Mode::Inventory?Mode::Playing:Mode::Inventory;return;}
     if(k=='g'&&world.mode==Mode::Inventory){equipmentPanel=!equipmentPanel;return;}
     if(k=='m'){if(world.mode==Mode::Raid)return;if(world.mode==Mode::Map)world.mode=world.pausedFrom;else if(world.mode==Mode::Playing||world.mode==Mode::Boarding){world.pausedFrom=world.mode;world.mode=Mode::Map;}return;}
@@ -872,10 +1066,27 @@ void key(unsigned char k,int,int) {
     if(world.mode!=Mode::Playing&&world.mode!=Mode::Raid&&world.mode!=Mode::Boarding)return;
     if(k=='c')world.crouch=!world.crouch;
     if(k=='f'&&world.battery>0)world.lamp=!world.lamp;
-    if(k=='e')world.interact();if(k==' '){refreshAim();world.attack(false);}
+    if(k=='e'){
+        Mode previous=world.mode;
+        int furniture=world.nearbyFurniture();
+        bool unopened=furniture>=0&&!world.districts[world.district].furniture[furniture].searched;
+        world.interact();
+        if(previous==Mode::Boarding&&world.mode==Mode::Extraction)playSound(BoatSound);
+        if(unopened&&world.districts[world.district].furniture[furniture].searched)playSound(SearchSound);
+    }
+    if(k==' '){refreshAim();float before=world.cooldown;world.attack(false);if(world.cooldown>before)playSound(MeleeSound);}
 }
 void keyUp(unsigned char k,int,int){if(k>='A'&&k<='Z')k+=32;held[k]=false;}
-void special(int k,int,int){if(world.mode==Mode::Title){startFromTitle();return;}if(k==GLFW_KEY_UP)arrows[0]=true;if(k==GLFW_KEY_DOWN)arrows[1]=true;if(k==GLFW_KEY_LEFT)arrows[2]=true;if(k==GLFW_KEY_RIGHT)arrows[3]=true;}
+void special(int k,int,int){
+    if(showAudioSettings){
+        if(k==GLFW_KEY_UP||k==GLFW_KEY_DOWN)audioSelected=k==GLFW_KEY_UP?0:1;
+        if(k==GLFW_KEY_LEFT||k==GLFW_KEY_RIGHT){int& level=audioSelected==0?musicLevel:effectsLevel;
+            level=std::max(0,std::min(100,level+(k==GLFW_KEY_RIGHT?5:-5)));applyAudioVolumes();saveAudioSettings();}
+        return;
+    }
+    if(world.mode==Mode::Title){startFromTitle();return;}
+    if(k==GLFW_KEY_UP)arrows[0]=true;if(k==GLFW_KEY_DOWN)arrows[1]=true;if(k==GLFW_KEY_LEFT)arrows[2]=true;if(k==GLFW_KEY_RIGHT)arrows[3]=true;
+}
 void specialUp(int k,int,int){if(k==GLFW_KEY_UP)arrows[0]=false;if(k==GLFW_KEY_DOWN)arrows[1]=false;if(k==GLFW_KEY_LEFT)arrows[2]=false;if(k==GLFW_KEY_RIGHT)arrows[3]=false;}
 void refreshAim() {
     if(!mouseKnown||(world.mode!=Mode::Playing&&world.mode!=Mode::Raid&&world.mode!=Mode::Boarding)||showHelp)return;
@@ -884,13 +1095,18 @@ void refreshAim() {
     float sum=-(sy+.7f*.8164966f)/.4082483f,diff=sx/.7071068f;
     world.aimAt({cameraX+(sum+diff)*.5f,cameraZ+(sum-diff)*.5f});
 }
-void aim(int x,int y){if(capture)return;mouseX=x;mouseY=y;mouseKnown=true;}
+void aim(int x,int y){if(capture)return;mouseX=x;mouseY=y;mouseKnown=true;if(showAudioSettings&&audioSliderDrag>=0)setAudioLevel(audioSliderDrag,float(x));}
 void mouse(int button,int state,int x,int y){aim(x,y);
+    if(showAudioSettings){audioSettingsPointer(button,state,x,y);return;}
     if(world.mode==Mode::Title){if(button==GLFW_MOUSE_BUTTON_LEFT&&state==GLFW_PRESS){int choice=titleMenuChoice(float(x),float(y));
-        if(choice==1)startFromTitle();else if(choice==2&&gameWindow)glfwSetWindowShouldClose(gameWindow,GLFW_TRUE);}return;}
+        if(choice==1)startFromTitle();else if(choice==2)continueFromTitle();else if(choice==3)showAudioSettings=true;else if(choice==4&&gameWindow)glfwSetWindowShouldClose(gameWindow,GLFW_TRUE);}return;}
+    if(world.mode==Mode::Paused){float left=width*.5f-310.f,top=height*.5f-150.f;
+        if(button==GLFW_MOUSE_BUTTON_LEFT&&state==GLFW_PRESS&&x>=left+35&&x<left+209&&y>=top+218&&y<top+257)showAudioSettings=true;
+        if(button==GLFW_MOUSE_BUTTON_LEFT&&state==GLFW_PRESS&&x>=left+222&&x<left+382&&y>=top+218&&y<top+257)saveWithNotice();
+        return;}
     if(world.mode==Mode::Inventory&&equipmentPanel){equipmentPointer(button,state,x,y);return;}
-    refreshAim();if(button==GLFW_MOUSE_BUTTON_LEFT&&state==GLFW_PRESS&&!showHelp)world.attack(true);}
-void wheel(int,int dir,int,int){if(world.mode==Mode::Inventory&&equipmentPanel){gearScroll-=dir;float x,y,w,h;int rows;equipmentLayout(x,y,w,h,rows);gearScroll=std::max(0,std::min(GearCount-rows,gearScroll));return;}zoom=std::max(9.f,std::min(38.f,zoom-dir));}
+    refreshAim();if(button==GLFW_MOUSE_BUTTON_LEFT&&state==GLFW_PRESS&&!showHelp){float before=world.cooldown;world.attack(true);if(world.cooldown>before)playSound(HarpoonSound);}}
+void wheel(int,int dir,int,int){if(showAudioSettings)return;if(world.mode==Mode::Inventory&&equipmentPanel){gearScroll-=dir;float x,y,w,h;int rows;equipmentLayout(x,y,w,h,rows);gearScroll=std::max(0,std::min(GearCount-rows,gearScroll));return;}zoom=std::max(9.f,std::min(38.f,zoom-dir));}
 void reshape(int w,int h){draggedGear=draggedSlot=-1;width=std::max(1,w);height=std::max(1,h);glViewport(0,0,w,h);}
 void makeTexture() {
     unsigned char pixels[64*64*3];unsigned int seed=42;
@@ -908,6 +1124,31 @@ void makeTexture() {
 }
 int RunSurvivalGame(int argc,char** argv) {
     if(argc>1&&std::string(argv[1])=="--smoke-test")return abyss::RunTests();
+    if(argc>1&&std::string(argv[1])=="--music-test"){
+        platform::UseExecutableDirectory();startMusic();MFP_MEDIAPLAYER_STATE state{};
+        bool playing=false;for(int attempt=0;attempt<30&&musicPlayer&&!playing;++attempt){
+            MSG message;while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
+            playing=SUCCEEDED(musicPlayer->GetState(&state))&&state==MFP_MEDIAPLAYER_STATE_PLAYING;
+            if(!playing)Sleep(100);
+        }
+        stopMusic();std::cout<<(playing?"PASS":"FAIL")<<" main BGM opens and plays\n";return playing?0:1;
+    }
+    if(argc>1&&std::string(argv[1])=="--audio-test"){
+        platform::UseExecutableDirectory();startMusic();int failures=0;
+        const char* names[SoundCount]={"harpoon","melee","rescue boat","container opening"};
+        for(int i=0;i<SoundCount;++i){
+            playSound(static_cast<SoundEffect>(i));bool playing=false;
+            for(int attempt=0;attempt<60&&soundPlayers[i].player&&!playing;++attempt){
+                MSG message;while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
+                updateSounds();MFP_MEDIAPLAYER_STATE state{};
+                playing=SUCCEEDED(soundPlayers[i].player->GetState(&state))&&state==MFP_MEDIAPLAYER_STATE_PLAYING;
+                if(!playing)Sleep(20);
+            }
+            std::cout<<(playing?"PASS ":"FAIL ")<<names[i]<<" sound opens and plays\n";
+            if(!playing)++failures;
+        }
+        stopMusic();return failures?1:0;
+    }
     if(argc>1&&std::string(argv[1])=="--equipment-ui-test"){
         int failures=0;auto check=[&](bool ok,const char* name){std::cout<<(ok?"PASS ":"FAIL ")<<name<<"\n";if(!ok)++failures;};
         for(int smallWindow=0;smallWindow<2;++smallWindow){width=smallWindow?640:1440;height=smallWindow?480:900;world.reset();world.mode=Mode::Playing;equipmentPanel=false;gearScroll=0;key('\t',0,0);key('g',0,0);
@@ -933,11 +1174,13 @@ int RunSurvivalGame(int argc,char** argv) {
         }return failures?1:0;
     }
     std::string option=argc>1?argv[1]:"";
+    if(option=="--platform-test")persistAudioSettings=false;
+    else loadAudioSettings();
     benchmark=option=="--benchmark";if(benchmark)option="--capture-gameplay";
     bool equipmentCapture=option=="--capture-equipment"||option=="--capture-equipment-drag"||option=="--capture-equipment-small"||option=="--capture-equipment-armor"||option=="--capture-equipment-bare";
     if(option=="--capture-equipment-small"||option=="--capture-help-small"){width=640;height=480;}
     bool tooltipCapture=option.size()==19&&option.compare(0,18,"--capture-tooltip-")==0&&option[18]>='0'&&option[18]<='5';
-    capture=option=="--capture-gameplay"||option=="--capture-map"||option=="--capture-ocean"||option=="--capture-side-door"||option=="--capture-house-door"||option=="--capture-utility"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-help-small"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||option=="--capture-extraction"||option=="--capture-boarding"||equipmentCapture||option=="--capture-equipped"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
+    capture=option=="--capture-gameplay"||option=="--capture-map"||option=="--capture-ocean"||option=="--capture-side-door"||option=="--capture-house-door"||option=="--capture-utility"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-help-small"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-audio-settings"||option=="--capture-search"||option=="--capture-extraction"||option=="--capture-boarding"||equipmentCapture||option=="--capture-equipped"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
     world.reset();if(capture){world.mode=Mode::Playing;world.player={43,23};cameraX=43;cameraZ=35;zoom=36;}
     if(option=="--capture-map")world.mode=Mode::Map;
     if(option=="--capture-ocean"){world.player={26,153};cameraX=26;cameraZ=155;zoom=27;}
@@ -966,7 +1209,7 @@ int RunSurvivalGame(int argc,char** argv) {
     if(option=="--capture-help"||option=="--capture-help-small"){showHelp=true;world.mode=Mode::Paused;}
     if(option=="--capture-inventory")world.mode=Mode::Inventory;
     if(tooltipCapture){world.mode=Mode::Inventory;mouseKnown=true;mouseX=width/2-190;mouseY=height/2-230+80+(option[18]-'0')*49+20;}
-    if(option=="--capture-title")world.mode=Mode::Title;
+    if(option=="--capture-title"||option=="--capture-audio-settings"){world.mode=Mode::Title;showAudioSettings=option=="--capture-audio-settings";}
     if(option=="--capture-extraction"){world.mode=Mode::Extraction;world.extractionTime=4;}
     if(option=="--capture-boarding"){world.mode=Mode::Boarding;world.player=RESCUE_DOCK;cameraX=1;cameraZ=29;zoom=10;}
     platform::UseExecutableDirectory();
@@ -976,22 +1219,28 @@ int RunSurvivalGame(int argc,char** argv) {
     glfwSetWindowPos(gameWindow,80,50);
     glEnable(GL_MULTISAMPLE);makeTexture();
     if(!primitives::Initialize()){releaseGraphics();glfwDestroyWindow(gameWindow);glfwTerminate();return 1;}
+    if(!capture&&option!="--platform-test")startMusic();
     glfwSetFramebufferSizeCallback(gameWindow,[](GLFWwindow*,int w,int h){if(w>0&&h>0)reshape(w,h);});
     glfwSetKeyCallback(gameWindow,[](GLFWwindow*,int k,int,int action,int){
         if(action==GLFW_REPEAT)return;
+        if(k==GLFW_KEY_F5){if(action==GLFW_PRESS&&(world.mode==Mode::Playing||world.mode==Mode::Raid||world.mode==Mode::Boarding||world.mode==Mode::Paused||world.mode==Mode::Inventory||world.mode==Mode::Map))saveWithNotice();return;}
         int c=platform::CharacterKey(k);
         if(c>=0){if(action==GLFW_PRESS)key(static_cast<unsigned char>(c),0,0);else keyUp(static_cast<unsigned char>(c),0,0);}
         else if(k>=GLFW_KEY_RIGHT&&k<=GLFW_KEY_UP){if(action==GLFW_PRESS)special(k,0,0);else specialUp(k,0,0);}
     });
     glfwSetWindowFocusCallback(gameWindow,[](GLFWwindow*,int focused){if(!focused){
         std::fill(held,held+256,false);std::fill(arrows,arrows+4,false);draggedGear=draggedSlot=-1;
-        if(!capture&&world.mode==Mode::Playing)world.mode=Mode::Paused;
+        if(!capture&&(world.mode==Mode::Playing||world.mode==Mode::Raid||world.mode==Mode::Boarding)){
+            world.pausedFrom=world.mode;world.mode=Mode::Paused;saveCurrentGame();}
     }});
     glfwSetCursorPosCallback(gameWindow,[](GLFWwindow* w,double x,double y){int px,py;platform::CursorPixels(w,x,y,px,py);aim(px,py);});
     glfwSetMouseButtonCallback(gameWindow,[](GLFWwindow* w,int button,int action,int){double x,y;int px,py;glfwGetCursorPos(w,&x,&y);platform::CursorPixels(w,x,y,px,py);mouse(button,action,px,py);});
     glfwSetScrollCallback(gameWindow,[](GLFWwindow*,double,double y){if(y!=0)wheel(0,y>0?1:-1,0,0);});
     int fw,fh;glfwGetFramebufferSize(gameWindow,&fw,&fh);reshape(fw,fh);
     if(option=="--platform-test"){
+        wchar_t testFolder[MAX_PATH]={},testFile[MAX_PATH]={};
+        if(!GetTempPathW(MAX_PATH,testFolder)||!GetTempFileNameW(testFolder,L"NRS",0,testFile))return 1;
+        saveFileOverride=testFile;DeleteFileW(testFile);
         int failures=0;auto check=[&](bool ok,const char* name){std::cout<<(ok?"PASS ":"FAIL ")<<name<<"\n";if(!ok)++failures;};
         auto onKey=glfwSetKeyCallback(gameWindow,nullptr);glfwSetKeyCallback(gameWindow,onKey);
         auto onFocus=glfwSetWindowFocusCallback(gameWindow,nullptr);glfwSetWindowFocusCallback(gameWindow,onFocus);
@@ -1010,14 +1259,57 @@ int RunSurvivalGame(int argc,char** argv) {
         check(px==fw/2&&py==fh/2,"cursor maps to framebuffer pixels");
         while(glGetError()!=GL_NO_ERROR){} // Discard loader extension-probe errors.
         render();check(glGetError()==GL_NO_ERROR,"compatibility renderer and cached geometry");
+        world.mode=Mode::Playing;world.player=world.districts[0].furniture[0].access;
+        onKey(gameWindow,GLFW_KEY_E,0,GLFW_PRESS,0);
+        check(world.districts[0].furniture[0].searched&&soundPlayers[SearchSound].pending,"E opens a container and requests its sound");
+        soundPlayers[SearchSound].pending=false;onKey(gameWindow,GLFW_KEY_E,0,GLFW_PRESS,0);
+        check(!soundPlayers[SearchSound].pending,"already searched furniture stays silent");
         world.mode=Mode::Boarding;world.player=RESCUE_DOCK;
         onKey(gameWindow,GLFW_KEY_E,0,GLFW_PRESS,0);
         check(world.mode==Mode::Extraction,"GLFW E departs from the rescue pier");
-        world.mode=Mode::Title;mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,100,int(height*.68f+20));
+        world.extractionTime=10.99f;world.update(.05f,{0,0},false);finishEnding();
+        check(world.mode==Mode::Title&&titleTexture!=0,"completed departure opens the illustrated title immediately");
+        world.mode=Mode::Won;onKey(gameWindow,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+        check(world.mode==Mode::Title,"finished ending input returns to title");
+        world.mode=Mode::Title;mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,100,int(height-235+2*52+20));
+        check(showAudioSettings&&world.mode==Mode::Title,"title SOUND opens audio settings without starting");
+        mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,int(audioPanelX()+50+415*.35f),int(audioBarY(0)));
+        mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE,int(audioPanelX()+50+415*.35f),int(audioBarY(0)));
+        check(musicLevel==35&&showAudioSettings,"music slider changes its level");
+        special(GLFW_KEY_DOWN,0,0);special(GLFW_KEY_LEFT,0,0);
+        check(effectsLevel==95&&musicLevel==35,"arrow keys change the selected effects level");
+        mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,int(audioPanelX()+380),int(audioPanelY()+285));
+        check(!showAudioSettings&&world.mode==Mode::Title,"audio settings back returns to title");
+        wchar_t temporaryFolder[MAX_PATH]={},temporaryFile[MAX_PATH]={};
+        if(GetTempPathW(MAX_PATH,temporaryFolder)&&GetTempFileNameW(temporaryFolder,L"NRA",0,temporaryFile)){
+            audioSettingsOverride=temporaryFile;persistAudioSettings=true;saveAudioSettings();
+            musicLevel=effectsLevel=100;loadAudioSettings();
+            check(musicLevel==35&&effectsLevel==95,"music and effects levels persist independently");
+            DeleteFileW(temporaryFile);audioSettingsOverride.clear();persistAudioSettings=false;
+        }else check(false,"audio settings temporary file available");
+        world.mode=Mode::Title;mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,100,int(height-235+20));
         check(world.mode==Mode::Playing,"title START click begins exploration");
-        world.mode=Mode::Title;mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,100,int(height*.78f+20));
+        check(hasGameSave(),"new exploration creates a continue save");
+        world.player={54,58};world.bag[Scrap]=7;world.districts[1].repaired=true;
+        onKey(gameWindow,GLFW_KEY_F5,0,GLFW_PRESS,0);
+        check(saveNotice=="탐사 저장 완료","F5 saves current exploration");
+        world.mode=Mode::Title;mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,100,int(height-235+52+20));
+        check(world.mode==Mode::Playing&&world.player.x==54&&world.bag[Scrap]==7&&world.districts[1].repaired,"title CONTINUE restores saved progress");
+        world.mode=Mode::Won;finishEnding();
+        check(world.mode==Mode::Title&&!hasGameSave(),"completed ending clears its continue save");
+        world.mode=Mode::Playing;saveCurrentGame();
+        HANDLE damagedSave=CreateFileW(testFile,GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(damagedSave!=INVALID_HANDLE_VALUE){DWORD bytes=0;WriteFile(damagedSave,"broken",6,&bytes,nullptr);CloseHandle(damagedSave);}
+        world.mode=Mode::Title;continueFromTitle();
+        check(world.mode==Mode::Title&&saveNotice=="저장된 탐사를 불러올 수 없습니다.","corrupt save stays on title without crashing");
+        world.mode=Mode::Playing;saveCurrentGame();
+        world.mode=Mode::Paused;mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,int(width*.5f-310+70),int(height*.5f-150+235));
+        check(showAudioSettings&&world.mode==Mode::Paused,"pause menu opens audio settings");
+        key(27,0,0);check(!showAudioSettings&&world.mode==Mode::Paused,"Escape closes audio settings before unpausing");
+        world.mode=Mode::Title;mouse(GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,100,int(height-235+3*52+20));
         check(glfwWindowShouldClose(gameWindow)==GLFW_TRUE,"title EXIT click closes the game");
-        releaseGraphics();glfwDestroyWindow(gameWindow);gameWindow=nullptr;glfwTerminate();return failures?1:0;
+        DeleteFileW(testFile);saveFileOverride.clear();
+        stopMusic();releaseGraphics();glfwDestroyWindow(gameWindow);gameWindow=nullptr;glfwTerminate();return failures?1:0;
     }
     lastTick=glfwGetTime();
     while(!glfwWindowShouldClose(gameWindow)){
@@ -1026,5 +1318,5 @@ int RunSurvivalGame(int argc,char** argv) {
         idle();render();
         if(!capture)glfwWaitEventsTimeout(.001);
     }
-    releaseGraphics();glfwDestroyWindow(gameWindow);gameWindow=nullptr;glfwTerminate();return 0;
+    saveCurrentGame();stopMusic();releaseGraphics();glfwDestroyWindow(gameWindow);gameWindow=nullptr;glfwTerminate();return 0;
 }
