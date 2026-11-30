@@ -1,12 +1,14 @@
 ﻿#pragma once
 #include <array>
 #include <cstddef>
+#include <random>
 #include <string>
 #include <vector>
 
 namespace abyss
 {
 struct Vec { float x, z; };
+constexpr Vec RESCUE_DOCK{3.3f,29.f};
 struct Box { float x, z, w, d, h; int kind; };
 constexpr int WORLD_SIZE=160;
 constexpr float MELEE_REACH=2.3f;
@@ -63,7 +65,7 @@ struct District {
     Vec relay;
     bool repaired = false;
 };
-enum class Mode { Title, Playing, Paused, Inventory, Map, Dead, Won };
+enum class Mode { Title, Playing, Raid, Boarding, Extraction, Paused, Inventory, Map, Dead, Won };
 enum class AttackKind { None, Melee, Harpoon };
 struct World {
     std::array<District, 3> districts;
@@ -82,21 +84,31 @@ struct World {
     float attackDuration = 0;
     float health = 100, oxygen = 100, hunger = 100, stamina = 100, battery = 100;
     float time = 0, cooldown = 0, hurt = 0, noise = 0, attackFx = 0, messageTime = 0;
+    float raidTime = 0, extractionTime = 0;
+    float alarmFlowTimer = 0;
+    std::vector<unsigned char> alarmWalkable;
+    std::vector<int> alarmFlow;
     bool lamp = true, crouch = false, sprint = false, moving = false, invincible = false;
+    Mode pausedFrom = Mode::Playing;
+    int speedStep = 0;
     int district = 0, kills = 0;
+    std::mt19937 dropRng;
     int playerBuilding = -1;
     Mode mode = Mode::Title;
     std::string message;
-    void reset();
+    void reset(unsigned int seed = 0);
     bool blocked(int area, Vec p, float radius = .28f) const;
     bool visible(Vec from, Vec to) const;
     void move(Vec& p, Vec delta, float radius = .28f);
     void update(float dt, Vec screenMove, bool run);
     void interact();
+    void startShelterRaid(bool shortcut = false);
     void attack(bool ranged);
     void aimAt(Vec target);
     void consume(Item item);
     void toggleInvincible();
+    void adjustSpeed(int direction);
+    float speedMultiplier() const;
     void say(const std::string& text);
     int repairedCount() const;
     std::string prompt() const;
