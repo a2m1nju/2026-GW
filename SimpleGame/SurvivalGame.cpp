@@ -210,19 +210,31 @@ void drawBuilding(const Building& b) {
             label(r.x+.5f,.22f,r.z+r.d*.45f,room.name,{.72f,.83f,.72f});}
         for(const auto& p:b.partitions){box(p.x,.17f,p.z,p.w,.65f,p.d,wall);box(p.x,.82f,p.z,p.w,.05f,p.d,{.43f,.52f,.48f});}
     }
-    box(x,0,z,w,h,.22f,wall);box(x,0,z,.22f,h,d,wall);
-    float front=inside?.55f:h;
-    box(x+w-.22f,0,z,.22f,front,d,wall);
-    box(x,0,z+d-.22f,w*.5f-.9f,front,.22f,wall);
-    box(x+w*.5f+.9f,0,z+d-.22f,w*.5f-.9f,front,.22f,wall);
-    // Door frame / rusted shutter, always open and collision-aligned.
-    box(x+w*.5f-.98f,0,z+d-.3f,.12f,2.25f,.4f,{.3f,.21f,.14f});
-    box(x+w*.5f+.86f,0,z+d-.3f,.12f,2.25f,.4f,{.3f,.21f,.14f});
-    box(x+w*.5f-.98f,2.2f,z+d-.3f,1.96f,.16f,.4f,{.3f,.21f,.14f});
+    float outerHeight=inside?.55f:h,mid=x+w*.5f,center=b.doorCenter;
+    if(b.entrance==DoorSide::North){box(x,0,z,w*.5f-.9f,outerHeight,.22f,wall);box(mid+.9f,0,z,w*.5f-.9f,outerHeight,.22f,wall);}
+    else box(x,0,z,w,outerHeight,.22f,wall);
+    if(b.entrance==DoorSide::South){box(x,0,z+d-.22f,w*.5f-.9f,outerHeight,.22f,wall);box(mid+.9f,0,z+d-.22f,w*.5f-.9f,outerHeight,.22f,wall);}
+    else box(x,0,z+d-.22f,w,outerHeight,.22f,wall);
+    if(b.entrance==DoorSide::West){box(x,0,z,.22f,outerHeight,center-z-.9f,wall);box(x,0,center+.9f,.22f,outerHeight,z+d-center-.9f,wall);}
+    else box(x,0,z,.22f,outerHeight,d,wall);
+    if(b.entrance==DoorSide::East){box(x+w-.22f,0,z,.22f,outerHeight,center-z-.9f,wall);box(x+w-.22f,0,center+.9f,.22f,outerHeight,z+d-center-.9f,wall);}
+    else box(x+w-.22f,0,z,.22f,outerHeight,d,wall);
+    // The frame follows the opening in the matching collision wall.
+    Color frame{.3f,.21f,.14f};
+    if(b.entrance==DoorSide::South||b.entrance==DoorSide::North){float zz=b.entrance==DoorSide::South?z+d-.3f:z-.1f;
+        box(center-.98f,0,zz,.12f,2.25f,.4f,frame);box(center+.86f,0,zz,.12f,2.25f,.4f,frame);
+        box(center-.98f,2.2f,zz,1.96f,.16f,.4f,frame);}
+    else{float xx=b.entrance==DoorSide::East?x+w-.3f:x-.1f;
+        box(xx,0,center-.98f,.4f,2.25f,.12f,frame);box(xx,0,center+.86f,.4f,2.25f,.12f,frame);
+        box(xx,2.2f,center-.98f,.4f,.16f,1.96f,frame);}
+    Vec entry=b.entrance==DoorSide::South?Vec{center,z+d+1.f}:b.entrance==DoorSide::North?Vec{center,z-1.f}:
+        b.entrance==DoorSide::West?Vec{x-1.f,center}:Vec{x+w+1.f,center};
     for(int j=0;j<3;++j) {
         float wx=x+.65f+j*(w-1.8f)/3;
-        if(!inside){box(wx,1.2f,z+d,.85f,1.05f,.04f,{.035f,.11f,.13f});box(wx,1.23f,z+d+.03f,.82f,.06f,.08f,{.35f,.45f,.42f});box(wx+.4f,1.2f,z+d+.04f,.04f,1.05f,.04f,{.32f,.41f,.38f});}
-        box(x+w,1.1f,z+.8f+j*1.8f,.04f,inside?.12f:1.1f,1.15f,{.05f,.18f,.19f});
+        if(!inside&&(b.entrance!=DoorSide::South||wx+.85f<center-.98f||wx>center+.98f)){
+            box(wx,1.2f,z+d,.85f,1.05f,.04f,{.035f,.11f,.13f});box(wx,1.23f,z+d+.03f,.82f,.06f,.08f,{.35f,.45f,.42f});box(wx+.4f,1.2f,z+d+.04f,.04f,1.05f,.04f,{.32f,.41f,.38f});}
+        float wz=z+.8f+j*1.8f;if(b.entrance!=DoorSide::East||wz+1.15f<center-.98f||wz>center+.98f)
+            box(x+w,1.1f,wz,.04f,inside?.12f:1.1f,1.15f,{.05f,.18f,.19f});
     }
     for(const auto& f:world.districts[world.district].furniture)
         if(f.bounds.x>=x&&f.bounds.x<x+w&&f.bounds.z>=z&&f.bounds.z<z+d)drawFurniture(f);
@@ -234,8 +246,10 @@ void drawBuilding(const Building& b) {
         box(x+1,h+.25f,z+1,1.8f,.65f,1.3f,{.3f,.36f,.35f});
         for(int i=0;i<7;++i)box(x+1.1f+i*.22f,h+.92f,z+1.1f,.09f,.025f,1.1f,{.1f,.17f,.18f});
         rod(x+w-1.2f,h+.2f,z+1.4f,x+w-1.2f,h+1.35f,z+1.4f,.35f,{.32f,.26f,.18f});
-        box(x+.3f,h-.65f,z+d+.08f,w-.6f,.48f,.18f,{.04f,.14f,.16f});
-        if(zoom<28)label(x+.6f,h+2.f,z+d+.3f,b.name,{.5f,.83f,.77f});
+        if(b.entrance==DoorSide::South)box(x+.3f,h-.65f,z+d+.08f,w-.6f,.48f,.18f,{.04f,.14f,.16f});
+        else if(b.entrance==DoorSide::North)box(center-1.2f,2.5f,z-.2f,2.4f,.42f,.12f,{.04f,.14f,.16f});
+        else box(b.entrance==DoorSide::West?x-.2f:x+w+.08f,2.5f,center-1.2f,.12f,.42f,2.4f,{.04f,.14f,.16f});
+        if(zoom<28)label(entry.x,h+2.f,entry.z,b.name,{.5f,.83f,.77f});
         // Corroded courses and broken external piping.
         for(int j=0;j<5;++j)box(x+.1f,.3f+j*.55f,z+d+.03f,w*.27f,.025f,.025f,{.18f,.25f,.24f});
         rod(x+w+.17f,0,z+1,x+w+.17f,h-.4f,z+1,.085f,{.38f,.23f,.13f});
@@ -246,12 +260,18 @@ void drawBuilding(const Building& b) {
             if(b.type==BuildingKind::Chapel){box(x+w*.5f-.8f,h,z+1,1.6f,3,1.6f,wall);rod(x+w*.5f,h+3,z+1.8f,x+w*.5f,h+4.6f,z+1.8f,.08f,{.42f,.52f,.44f});}}
         if(b.type==BuildingKind::Workshop||b.type==BuildingKind::Utility){for(int j=0;j<3;++j)rod(x+2+j*2,h+.2f,z+2,x+2+j*2,h+2.3f,z+2,.6f,{.37f,.27f,.18f});}
         if(b.type==BuildingKind::Lab){ellipsoid(x+w*.5f,h+.4f,z+d*.5f,2.2f,1.4f,2.2f,{.2f,.46f,.48f});for(int j=0;j<3;++j)box(x+1,h+.3f,z+d-2-j*.7f,3,.08f,.5f,{.09f,.21f,.29f});}
-        if(b.type==BuildingKind::Market){box(x-.3f,2.7f,z+d,w+.6f,.15f,1.8f,{.4f,.31f,.18f});for(int j=0;j<int(w);++j)box(x+j,2.86f,z+d,.38f,.02f,1.8f,{.5f,.44f,.28f});}
-        if(b.type==BuildingKind::Clinic){glDisable(GL_LIGHTING);box(x+w-.9f,2,z+d+.1f,.18f,1,.04f,{.24f,.8f,.66f});box(x+w-1.25f,2.4f,z+d+.1f,.88f,.18f,.04f,{.24f,.8f,.66f});glEnable(GL_LIGHTING);}
+        if(b.type==BuildingKind::Market){if(b.entrance==DoorSide::South||b.entrance==DoorSide::North){float zz=b.entrance==DoorSide::South?z+d:z-1.8f;
+                box(center-2.2f,2.7f,zz,4.4f,.15f,1.8f,{.4f,.31f,.18f});for(int j=0;j<4;++j)box(center-2.1f+j,2.86f,zz,.38f,.02f,1.8f,{.5f,.44f,.28f});}
+            else{float xx=b.entrance==DoorSide::East?x+w:x-1.8f;box(xx,2.7f,center-2.2f,1.8f,.15f,4.4f,{.4f,.31f,.18f});}}
+        if(b.type==BuildingKind::Clinic){glDisable(GL_LIGHTING);
+            if(b.entrance==DoorSide::South||b.entrance==DoorSide::North){float zz=b.entrance==DoorSide::South?z+d+.1f:z-.14f;
+                box(center-.09f,2,zz,.18f,1,.04f,{.24f,.8f,.66f});box(center-.44f,2.4f,zz,.88f,.18f,.04f,{.24f,.8f,.66f});}
+            else{float xx=b.entrance==DoorSide::East?x+w+.1f:x-.14f;box(xx,2,center-.09f,.04f,1,.18f,{.24f,.8f,.66f});box(xx,2.4f,center-.44f,.04f,.18f,.88f,{.24f,.8f,.66f});}
+            glEnable(GL_LIGHTING);}
         // Corrosion seams, flood marks, boarded windows, pressure ribs and failing warning lights.
         for(int j=0;j<int(w);j+=2){box(x+j,.55f,z+d+.05f,1.5f,.14f,.025f,{.12f,.26f,.22f});rod(x+j,0,z+d+.12f,x+j,h,z+d+.12f,.045f,{.26f,.3f,.27f});}
         for(int j=0;j<3;++j){float zz=z+1+j*2;rod(x+w+.08f,.9f,zz,x+w+.1f,2.2f,zz+1,.07f,{.36f,.25f,.15f});}
-        glow(x+w*.5f,.2f,z+d+1,2,{.8f,.34f,.12f});
+        glow(entry.x,.2f,entry.z,2,{.8f,.34f,.12f});
     }
     for(int j=0;j<4;++j){float xx=x+.7f+j*(w-1.4f)/4;rod(xx,0,z+d+.18f,xx+.2f,.8f+(j%2)*.5f,z+d+.28f,.05f,{.1f,.29f,.22f});ellipsoid(xx,.14f,z+d+.2f,.18f,.12f,.15f,{.27f,.44f,.36f});}
     // Dangling kelp on the back wall and corners.
@@ -637,7 +657,7 @@ void hud() {
     if(world.mode==Mode::Map)mapPanel(true);
     if(world.mode==Mode::Inventory)inventory();
     if(showHelp){float x=width*.5f-310,y=height*.5f-180;rect(x,y,620,360,{.025f,.075f,.09f},.98f);text(x+30,y+40,"심해 마을 생존 안내",{.75f,.9f,.83f},true);
-        const char* lines[]={"집 아래쪽 문으로 들어가면 지붕이 사라져 내부를 볼 수 있습니다.","E로 선반·서랍·옷장·냉장고를 조사하세요. 빈 가구도 있습니다.","조명을 끄고 웅크려 숨으세요. 달리기와 공격은 소음을 냅니다.","마우스로 조준하세요. 왼쪽 클릭은 작살, Space는 근접 공격입니다.","마을 곳곳의 주황색 중계기를 고철 3개로 수리하세요.","도로로 구역들이 이어집니다. 외곽 바다에는 들어갈 수 없습니다.","대피소에서 산소·배터리를 보충하세요. 식량과 치료제는 한정됩니다.","중계기 3곳을 복구한 뒤 대피소에서 E를 눌러 구조를 요청하세요.","H / 도움말 닫기. 도움말을 읽는 동안 게임은 멈춥니다."};
+        const char* lines[]={"건물 입구는 화면에서 보이는 두 벽 중 하나에 있습니다.","E로 선반·서랍·옷장·냉장고를 조사하세요. 빈 가구도 있습니다.","조명을 끄고 웅크려 숨으세요. 달리기와 공격은 소음을 냅니다.","마우스로 조준하세요. 왼쪽 클릭은 작살, Space는 근접 공격입니다.","마을 곳곳의 주황색 중계기를 고철 3개로 수리하세요.","도로로 구역들이 이어집니다. 외곽 바다에는 들어갈 수 없습니다.","대피소에서 산소·배터리를 보충하세요. 식량과 치료제는 한정됩니다.","중계기 3곳을 복구한 뒤 대피소에서 E를 눌러 구조를 요청하세요.","H / 도움말 닫기. 도움말을 읽는 동안 게임은 멈춥니다."};
         for(int i=0;i<9;++i)text(x+30,y+80+i*28,lines[i]);}
     if(world.mode==Mode::Title||world.mode==Mode::Paused||world.mode==Mode::Dead||world.mode==Mode::Won) {
         rect(0,0,static_cast<float>(width),static_cast<float>(height),{.005f,.025f,.04f},.58f);float x=width*.5f-310,y=height*.5f-150;
@@ -769,10 +789,17 @@ int RunSurvivalGame(int argc,char** argv) {
     bool equipmentCapture=option=="--capture-equipment"||option=="--capture-equipment-drag"||option=="--capture-equipment-small"||option=="--capture-equipment-armor"||option=="--capture-equipment-bare";
     if(option=="--capture-equipment-small"){width=640;height=480;}
     bool tooltipCapture=option.size()==19&&option.compare(0,18,"--capture-tooltip-")==0&&option[18]>='0'&&option[18]<='5';
-    capture=option=="--capture-gameplay"||option=="--capture-map"||option=="--capture-ocean"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||equipmentCapture||option=="--capture-equipped"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
+    capture=option=="--capture-gameplay"||option=="--capture-map"||option=="--capture-ocean"||option=="--capture-side-door"||option=="--capture-house-door"||option=="--capture-utility"||option=="--capture-stage-two"||option=="--capture-interior"||option=="--capture-melee"||option=="--capture-harpoon"||option=="--capture-help"||option=="--capture-inventory"||option=="--capture-title"||option=="--capture-search"||equipmentCapture||option=="--capture-equipped"||option=="--capture-monsters"||option=="--capture-clinic"||option=="--capture-lab"||tooltipCapture;
     world.reset();if(capture){world.mode=Mode::Playing;world.player={43,23};cameraX=43;cameraZ=35;zoom=36;}
     if(option=="--capture-map")world.mode=Mode::Map;
     if(option=="--capture-ocean"){world.player={26,153};cameraX=26;cameraZ=155;zoom=27;}
+    if(option=="--capture-side-door")for(const auto& b:world.districts[0].buildings)if(b.entrance==DoorSide::East){
+        world.player={b.x+b.w+1.5f,b.doorCenter};cameraX=b.x+b.w*.5f;cameraZ=b.z+b.d*.5f;zoom=13;break;}
+    if(option=="--capture-house-door"){const auto& b=world.districts[0].buildings[4];
+        world.player=b.entrance==DoorSide::East?Vec{b.x+b.w+1.5f,b.doorCenter}:Vec{b.doorCenter,b.z+b.d+1.5f};
+        cameraX=b.x+b.w*.5f;cameraZ=b.z+b.d*.5f;zoom=13;}
+    if(option=="--capture-utility"){const auto& b=world.districts[0].buildings[10];
+        world.player={b.x+b.w*.5f,b.z+b.d*.65f};cameraX=b.x+b.w*.5f;cameraZ=b.z+b.d*.5f;zoom=9;}
     if(option=="--capture-interior"||option=="--capture-search"){world.player={15,13};cameraX=15;cameraZ=10;zoom=10;
         if(option=="--capture-search"){world.player=world.districts[0].furniture[0].access;world.interact();}}
     if(option=="--capture-clinic"||option=="--capture-lab"){const auto& b=world.districts[0].buildings[option=="--capture-clinic"?1:5];world.player={b.x+b.w*.5f,b.z+b.d*.7f};cameraX=b.x+b.w*.5f;cameraZ=b.z+b.d*.5f;zoom=11;}

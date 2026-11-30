@@ -16,28 +16,47 @@ constexpr float CHASE_BREAK_DISTANCE = 18.f;
 const Vec SHELTER{6,21};
 float clamp(float v) { return std::max(0.f, std::min(100.f, v)); }
 void building(District& d,float x,float z,float w,float depth,float h,const char* name,int style,BuildingKind type) {
-    Building b{x,z,w,depth,h,name,style,type,{},{}};
-    d.walls.push_back({x,z,w,.22f,h,0});d.walls.push_back({x,z,.22f,depth,h,0});
-    d.walls.push_back({x+w-.22f,z,.22f,depth,h,0});
-    d.walls.push_back({x,z+depth-.22f,w*.5f-.9f,.22f,h,0});
-    d.walls.push_back({x+w*.5f+.9f,z+depth-.22f,w*.5f-.9f,.22f,h,0});
-    const char* roomNames[7][4]={
-        {"침실","주방","거실","욕실"},{"병실","약품 보관실","접수실","처치실"},
-        {"식품 매장","냉장 창고","계산대","직원 휴게실"},{"부품 창고","정비 작업실","장비실","제어실"},
-        {"표본 연구실","배양실","관측실","기록실"},{"추모실","유물 보관실","예배실","관리실"},
-        {"보관실","설비실","보관실","설비실"}};
-    float mid=x+w*.5f,rw=w*.5f-1.25f;
-    bool small=type==BuildingKind::Utility;int rows=small?1:2;float rd=depth/rows;
+    int variant=static_cast<int>(d.buildings.size());
+    const int rows=(depth>=14&&(w>=15||depth>=17))?3:2;
+    float edges[4]={0,0,0,depth};
+    if(rows==2){edges[1]=depth*(.43f+.05f*float(variant%3));edges[2]=depth;}
+    else{edges[1]=depth*(.30f+.015f*float(variant%3));edges[2]=depth*(.65f+.015f*float(variant%2));}
+    float mid=x+w*.5f,sideCenter=z+(rows==2?edges[1]+(edges[2]-edges[1])*.32f:(edges[1]+edges[2])*.5f);
+    const Vec approaches[]={{mid,z+depth+3},{mid,z-3},{x-3,sideCenter},{x+w+3,sideCenter}};
+    int bestSide=0;float bestDistance=1e9f;
+    // The isometric camera exposes the south and east walls; doors on the far walls are obscured.
+    const int visibleSides[]={static_cast<int>(DoorSide::South),static_cast<int>(DoorSide::East)};
+    for(int side:visibleSides)for(const auto& road:VILLAGE_ROADS){
+        float gap=roadDistanceSquared(approaches[side].x,approaches[side].z,road);
+        if(gap<bestDistance){bestDistance=gap;bestSide=side;}}
+    DoorSide entrance=static_cast<DoorSide>(bestSide);
+    float center=bestSide<2?mid:sideCenter;
+    Building b{x,z,w,depth,h,name,style+variant,type,entrance,center,{},{}};
+    auto exterior=[&](DoorSide side,Box first,Box second,Box solid){
+        if(entrance==side){d.walls.push_back(first);d.walls.push_back(second);}
+        else d.walls.push_back(solid);};
+    exterior(DoorSide::North,{x,z,w*.5f-.9f,.22f,h,0},{mid+.9f,z,w*.5f-.9f,.22f,h,0},{x,z,w,.22f,h,0});
+    exterior(DoorSide::South,{x,z+depth-.22f,w*.5f-.9f,.22f,h,0},{mid+.9f,z+depth-.22f,w*.5f-.9f,.22f,h,0},{x,z+depth-.22f,w,.22f,h,0});
+    exterior(DoorSide::West,{x,z,.22f,center-z-.9f,h,0},{x,center+.9f,.22f,z+depth-center-.9f,h,0},{x,z,.22f,depth,h,0});
+    exterior(DoorSide::East,{x+w-.22f,z,.22f,center-z-.9f,h,0},{x+w-.22f,center+.9f,.22f,z+depth-center-.9f,h,0},{x+w-.22f,z,.22f,depth,h,0});
+    const char* roomNames[7][6]={
+        {"침실","주방","거실","욕실","손님방","서재"},{"병실","약품 보관실","접수실","처치실","격리실","검사실"},
+        {"식품 매장","냉장 창고","계산대","직원 휴게실","물류실","예비 창고"},{"부품 창고","정비 작업실","장비실","제어실","배전실","조립실"},
+        {"표본 연구실","배양실","관측실","기록실","분석실","격리실"},{"추모실","유물 보관실","예배실","관리실","기록 보관실","대기실"},
+        {"보관실","설비실","보관실","설비실","관리실","예비 설비실"}};
+    float rw=w*.5f-1.25f;
     for(int row=0;row<rows;++row)for(int side=0;side<2;++side){
-        int n=row*2+side;float rx=side?mid+1.05f:x+.25f,rz=z+row*rd+.25f;
-        b.rooms.push_back({{rx,rz,rw,rd-.5f,.02f,0},roomNames[static_cast<int>(type)][n],(static_cast<int>(type)*2+n)%5});
+        int n=row*2+side;float rd=edges[row+1]-edges[row];
+        float rx=side?mid+1.05f:x+.25f,rz=z+edges[row]+.25f;
+        b.rooms.push_back({{rx,rz,rw,rd-.5f,.02f,0},roomNames[static_cast<int>(type)][n],(static_cast<int>(type)*2+n+variant)%5});
     }
     auto wall=[&](Box v){b.partitions.push_back(v);d.walls.push_back(v);};
     // A continuous central corridor joins all rooms and the entrance. Each room has a 1.8 m doorway.
     for(int side=0;side<2;++side){float xx=side?mid+1:mid-1.2f;
-        for(int row=0;row<rows;++row){float rz=z+row*rd,door=rz+rd*.5f;
+        for(int row=0;row<rows;++row){float rz=z+edges[row],rd=edges[row+1]-edges[row],door=rz+rd*.5f;
             wall({xx,rz,.2f,rd*.5f-.9f,2.5f,3});wall({xx,door+.9f,.2f,rd*.5f-.9f,2.5f,3});}}
-    if(!small){wall({x+.22f,z+rd,rw,.2f,2.5f,3});wall({mid+1.2f,z+rd,rw-.2f,.2f,2.5f,3});}
+    for(int row=1;row<rows;++row){float boundary=z+edges[row];
+        wall({x+.22f,boundary,rw,.2f,2.5f,3});wall({mid+1.2f,boundary,rw-.2f,.2f,2.5f,3});}
     d.buildings.push_back(b);
 }
 void furnish(District& d,int house,int area) {
@@ -55,26 +74,31 @@ void furnish(District& d,int house,int area) {
             else {storage=FurnitureKind::Shelf;loot={{Scrap,2}};}}
         if(n==2)storage=FurnitureKind::Wardrobe;
         if(n==3){storage=FurnitureKind::Drawers;if(b.type==BuildingKind::Lab)loot={{Battery,1}};if(b.type==BuildingKind::Workshop)loot={{Harpoon,6}};}
+        if(n==4){storage=FurnitureKind::Drawers;if(b.type==BuildingKind::Workshop)loot={{Scrap,2}};if(b.type==BuildingKind::Clinic)loot={{Medicine,1}};}
+        if(n==5){storage=FurnitureKind::Shelf;if(b.type==BuildingKind::Market)loot={{Food,1}};if(b.type==BuildingKind::Lab)loot={{Battery,1}};}
         add(storage,x,z,1.3f,.7f,storage==FurnitureKind::Drawers?.9f:1.85f,{x+.65f,z+1.5f},loot);
         if(n==2&&house>0)d.furniture.back().equipment.push_back(WorkJacket+(house+area)%8);
         if(n==3&&b.type==BuildingKind::Workshop)d.furniture.back().equipment.push_back((house+area)%5);
         if(b.type==BuildingKind::Utility){add(FurnitureKind::Tank,r.x+r.w-1.2f,r.z+r.d-1.3f,.8f,.8f,1.8f,{});continue;}
-        float px=r.x+.35f,pz=r.z+r.d-2.25f;
+        bool compact=b.rooms.size()>4;
+        float px=compact&&n%2?r.x+r.w-1.45f:r.x+.35f;
+        float pz=compact?r.z+r.d-1.5f:r.z+r.d-2.25f;
         FurnitureKind main=FurnitureKind::Table;
         switch(b.type){
-        case BuildingKind::Home:main=n==0?FurnitureKind::Bed:n==1?FurnitureKind::Stove:n==2?FurnitureKind::Sofa:FurnitureKind::Bath;break;
-        case BuildingKind::Clinic:main=(n==0||n==3)?FurnitureKind::MedicalBed:n==1?FurnitureKind::Sink:FurnitureKind::Table;break;
-        case BuildingKind::Market:main=n==0?FurnitureKind::Shelf:n==1?FurnitureKind::Tank:n==2?FurnitureKind::Console:FurnitureKind::Table;break;
-        case BuildingKind::Workshop:main=n==0?FurnitureKind::Shelf:n==1?FurnitureKind::Workbench:n==2?FurnitureKind::Tank:FurnitureKind::Console;break;
-        case BuildingKind::Lab:main=n==0?FurnitureKind::Workbench:n==1?FurnitureKind::Tank:n==2?FurnitureKind::Console:FurnitureKind::Table;break;
+        case BuildingKind::Home:main=n==0?FurnitureKind::Bed:n==1?FurnitureKind::Stove:n==2?(b.style%2?FurnitureKind::Table:FurnitureKind::Sofa):n==3?(b.style%3?FurnitureKind::Bath:FurnitureKind::Sink):n==4?FurnitureKind::Bed:FurnitureKind::Table;break;
+        case BuildingKind::Clinic:main=(n==0||n==3||n==4)?FurnitureKind::MedicalBed:n==1?FurnitureKind::Sink:(b.style%2?FurnitureKind::Console:FurnitureKind::Table);break;
+        case BuildingKind::Market:main=n==0?(b.style%2?FurnitureKind::Table:FurnitureKind::Shelf):n==1||n==4?FurnitureKind::Tank:n==2?FurnitureKind::Console:FurnitureKind::Table;break;
+        case BuildingKind::Workshop:main=n==0?FurnitureKind::Shelf:n==1||n==5?FurnitureKind::Workbench:n==2?(b.style%2?FurnitureKind::Table:FurnitureKind::Tank):FurnitureKind::Console;break;
+        case BuildingKind::Lab:main=n==0?FurnitureKind::Workbench:n==1?FurnitureKind::Tank:n==2||n==5?FurnitureKind::Console:n==4?FurnitureKind::Table:(b.style%2?FurnitureKind::MedicalBed:FurnitureKind::Table);break;
         case BuildingKind::Chapel:main=n==2?FurnitureKind::Pew:n==0?FurnitureKind::Console:FurnitureKind::Table;break;
         default:break;}
         // Decorative shelves use the same model but are not additional searchable containers.
         if(main==FurnitureKind::Shelf)main=FurnitureKind::Workbench;
-        add(main,px,pz,1.6f,1.6f,1,{});
+        add(main,px,pz,compact?1.05f:1.6f,compact?1.05f:1.6f,1,{});
+        if(compact)continue;
         if(b.type==BuildingKind::Home&&n==3){add(FurnitureKind::Toilet,r.x+r.w-1.15f,pz,.75f,.9f,.9f,{});add(FurnitureKind::Sink,r.x+r.w-1.15f,r.z+.4f,.75f,.7f,.9f,{});}
         else{add(FurnitureKind::Chair,r.x+r.w-1.1f,pz+.8f,.55f,.55f,.85f,{});}
-        if(b.type==BuildingKind::Home&&n==2)add(FurnitureKind::Rug,r.x+2.1f,r.z+1.7f,std::max(.6f,r.w-2.6f),1.7f,.02f,{});
+        if((b.type==BuildingKind::Home||b.type==BuildingKind::Clinic)&&n==2)add(FurnitureKind::Rug,r.x+2.1f,r.z+1.7f,std::max(.6f,r.w-2.6f),1.7f,.02f,{});
     }
 }
 }
@@ -133,22 +157,22 @@ void World::reset() {
         auto& d=districts[0]; const int i=0;
         building(d,9,3,12,14,3.6f,"거주동 07 / 침수 주택",i,BuildingKind::Home);
         building(d,26,3,12,14,4.4f,"네레이드 의료센터",i,BuildingKind::Clinic);
-        building(d,53,6,15,13,3.7f,"배급 상점 / 소금 시장",i,BuildingKind::Market);
-        building(d,87,8,12,14,5.1f,"압력 정비소",i,BuildingKind::Workshop);
-        building(d,8,44,13,15,4.1f,"거주동 12 / 가족 숙소",i,BuildingKind::Home);
-        building(d,31,48,12,14,4.8f,"해양 생물 연구소",i,BuildingKind::Lab);
-        building(d,101,40,11,15,4.6f,"동부 기계 공장",i,BuildingKind::Workshop);
-        building(d,16,82,13,14,4.2f,"잠수사 공동 숙소",i,BuildingKind::Home);
-        building(d,39,91,12,14,4.3f,"격리 진료소",i,BuildingKind::Clinic);
-        building(d,111,78,11,14,3.8f,"식료품 보관소",i,BuildingKind::Market);
-        building(d,12,120,9,6,2.8f,"급수 펌프동",i,BuildingKind::Utility);
-        building(d,59,126,9,7,2.6f,"변전 부속동",i,BuildingKind::Utility);
-        building(d,126,131,10,7,2.8f,"정비 창고",i,BuildingKind::Utility);
-        building(d,130,13,13,15,4.3f,"북동 주택가",i,BuildingKind::Home);
-        building(d,138,54,14,14,4.8f,"침수 창고",i,BuildingKind::Workshop);
-        building(d,93,119,12,15,4.6f,"관측소 별관",i,BuildingKind::Lab);
-        building(d,17,140,11,12,3.5f,"남서쪽 빈집",i,BuildingKind::Home);
-        building(d,120,102,13,14,4.2f,"폐쇄 진료소",i,BuildingKind::Clinic);
+        building(d,53,6,18,15,3.7f,"배급 상점 / 소금 시장",i,BuildingKind::Market);
+        building(d,87,8,17,14,5.1f,"압력 정비소",i,BuildingKind::Workshop);
+        building(d,8,44,10,12,3.2f,"거주동 12 / 가족 숙소",i,BuildingKind::Home);
+        building(d,31,48,17,16,4.8f,"해양 생물 연구소",i,BuildingKind::Lab);
+        building(d,101,40,19,17,5.8f,"동부 기계 공장",i,BuildingKind::Workshop);
+        building(d,16,82,10,13,3.3f,"잠수사 공동 숙소",i,BuildingKind::Home);
+        building(d,39,91,15,15,4.3f,"격리 진료소",i,BuildingKind::Clinic);
+        building(d,111,78,17,16,3.8f,"식료품 보관소",i,BuildingKind::Market);
+        building(d,12,120,11,11,2.8f,"급수 펌프동",i,BuildingKind::Utility);
+        building(d,59,126,12,12,2.6f,"변전 부속동",i,BuildingKind::Utility);
+        building(d,126,131,11,11,2.8f,"정비 창고",i,BuildingKind::Utility);
+        building(d,130,13,18,16,4.3f,"북동 주택가",i,BuildingKind::Home);
+        building(d,138,54,12,19,4.8f,"침수 창고",i,BuildingKind::Workshop);
+        building(d,93,119,17,14,4.6f,"관측소 별관",i,BuildingKind::Lab);
+        building(d,17,140,9,11,3.5f,"남서쪽 빈집",i,BuildingKind::Home);
+        building(d,120,102,17,17,4.2f,"폐쇄 진료소",i,BuildingKind::Clinic);
         for(int house=0;house<static_cast<int>(d.buildings.size());++house)furnish(d,house,i);
         d.drops={{{12,22},Knife},{{14,22},WorkJacket}};
         // Park furniture and abandoned vehicles form recognizable landmarks; all solid props join collision.
@@ -575,6 +599,30 @@ int RunTests() {
     w.districts[0].creatures={{{20.8f,21},{20.8f,21},{20.8f,21},75,0,0,0}};w.update(.01f,{0,0},false);
     check(std::abs(w.health-(100-9*.84f))<.001f,"clothing defense reduces actual monster damage");
     w.reset();check(w.gearBag[Axe]==0&&w.equipped[TopSlot]==-1&&w.equipped[MeleeSlot]==Pipe,"new game resets gear and restores starter weapons");
+    bool sides[4]={},allFourRooms=true,largeHaveMore=true,sawFour=false,sawSix=false,clearEntrances=true;
+    const auto& village=w.districts[0];
+    for(const auto& b:village.buildings){
+        sides[static_cast<int>(b.entrance)]=true;
+        allFourRooms=allFourRooms&&b.rooms.size()>=4;
+        bool large=b.d>=14&&(b.w>=15||b.d>=17);
+        if(large)largeHaveMore=largeHaveMore&&b.rooms.size()>4;
+        sawFour=sawFour||b.rooms.size()==4;sawSix=sawSix||b.rooms.size()==6;
+        Vec outer{},inner{};
+        switch(b.entrance){
+        case DoorSide::South:outer={b.doorCenter,b.z+b.d+.65f};inner={b.doorCenter,b.z+b.d-.65f};break;
+        case DoorSide::North:outer={b.doorCenter,b.z-.65f};inner={b.doorCenter,b.z+.65f};break;
+        case DoorSide::West:outer={b.x-.65f,b.doorCenter};inner={b.x+.65f,b.doorCenter};break;
+        case DoorSide::East:outer={b.x+b.w+.65f,b.doorCenter};inner={b.x+b.w-.65f,b.doorCenter};break;}
+        bool clear=!w.blocked(0,outer)&&!w.blocked(0,inner);
+        if(!clear)std::cout<<"Blocked exterior doorway: "<<b.name<<" side="<<static_cast<int>(b.entrance)
+            <<" outer="<<outer.x<<","<<outer.z<<" inner="<<inner.x<<","<<inner.z<<"\n";
+        clearEntrances=clearEntrances&&clear;
+    }
+    check(sides[static_cast<int>(DoorSide::South)]&&sides[static_cast<int>(DoorSide::East)]&&
+        !sides[static_cast<int>(DoorSide::North)]&&!sides[static_cast<int>(DoorSide::West)],
+        "entrances use only camera-visible south and east walls");
+    check(allFourRooms&&largeHaveMore&&sawFour&&sawSix,"small buildings have four rooms and larger buildings have six");
+    check(clearEntrances,"every exterior doorway is clear on both sides");
     // Flood-fill the actual collision map: supplies, all relays and rooms must be reachable on foot.
     for(int area=0;area<1;++area) {
         constexpr int GRID=WORLD_SIZE*2;bool visited[GRID][GRID]={};std::queue<std::pair<int,int>> queue;
