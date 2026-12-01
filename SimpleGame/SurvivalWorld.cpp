@@ -563,8 +563,8 @@ void World::update(float dt, Vec input, bool run) {
     if(mode==Mode::Extraction){extractionTime+=std::min(.05f,std::max(0.f,dt));if(extractionTime>=11.f)mode=Mode::Won;return;}
     if(!activeMode(mode))return;
     dt=std::min(.05f,std::max(0.f,dt));float previousTime=time;time+=dt;
-    // Reinforcements arrive every 15 seconds normally, or every 8 seconds during the raid.
-    const float spawnInterval=mode==Mode::Playing?15.f:8.f;
+    // Reinforcements arrive every 15 seconds normally, or every 4 seconds during the raid.
+    const float spawnInterval=mode==Mode::Playing?15.f:4.f;
     if(int(previousTime/spawnInterval)!=int(time/spawnInterval)){
         auto& mobs=districts[district].creatures;
         size_t alive=0;for(const auto& c:mobs)if(c.health>0)++alive;
@@ -893,13 +893,13 @@ int RunTests() {
     }
     {World normal,raid;normal.reset(12345);raid.reset(12345);
         normal.mode=Mode::Playing;raid.mode=Mode::Raid;
-        normal.time=raid.time=7.99f;
+        normal.time=raid.time=3.99f;
         normal.viewCenter=raid.viewCenter=normal.player;
         normal.viewZoom=raid.viewZoom=9.f;normal.viewAspect=raid.viewAspect=1.6f;
         size_t before=normal.districts[0].creatures.size();
         normal.update(.02f,{0,0},false);raid.update(.02f,{0,0},false);
         check(normal.districts[0].creatures.size()==before&&raid.districts[0].creatures.size()==before+1,
-            "raid reinforcement interval is eight seconds instead of fifteen");}
+            "raid reinforcement interval is four seconds instead of fifteen");}
     check(w.blocked(0,{9,10})&&!w.blocked(0,{15,17}),"solid wall and open doorway");
     check(w.blocked(0,{-1,80})&&w.blocked(0,{WORLD_SIZE+1.f,80}),"outer sea remains impassable");
     check(!w.visible({8,10},{11,10}),"walls block sight and attacks");
