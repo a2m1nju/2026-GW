@@ -227,10 +227,14 @@ void rod(float x,float y,float z,float xx,float yy,float zz,float radius,Color c
     glRotatef(std::acos(std::max(-1.f,std::min(1.f,dz/len)))*180/PI,-dy,dx,0);
     primitives::Cylinder(radius,len);glPopMatrix();glEnable(GL_TEXTURE_2D);
 }
-void glow(float x,float y,float z,float radius,Color c) {
+void glow(float x,float y,float z,float radius,Color c,float strength=.025f) {
     glDisable(GL_LIGHTING);glDisable(GL_TEXTURE_2D);glDepthMask(GL_FALSE);glEnable(GL_BLEND);
-    // Concentric translucent discs give lamps and bioluminescence a soft falloff on the ground.
-    for(int j=4;j>=1;--j){color(c,.025f);glBegin(GL_TRIANGLE_FAN);glVertex3f(x,y,z);for(int k=0;k<=32;++k){float a=k*2*PI/32;glVertex3f(x+std::cos(a)*radius*j/4,y,z+std::sin(a)*radius*j/4);}glEnd();}
+    // Fade vertex alpha continuously so the light has no concentric hard edges.
+    glShadeModel(GL_SMOOTH);glBegin(GL_TRIANGLE_FAN);
+    color(c,strength);glVertex3f(x,y,z);
+    for(int k=0;k<=48;++k){float a=k*2*PI/48;color(c,0.f);
+        glVertex3f(x+std::cos(a)*radius,y,z+std::sin(a)*radius);}
+    glEnd();
     glDepthMask(GL_TRUE);glEnable(GL_LIGHTING);glEnable(GL_TEXTURE_2D);
 }
 void rescueBoat() {
@@ -279,12 +283,20 @@ void label(float x,float y,float z,const char* text,Color c) {
     drawUnicode(text);
     glEnable(GL_TEXTURE_2D);glEnable(GL_LIGHTING);
 }
-void lamp(float x,float z,bool warm) {
+bool lightOn(int id){return id%3==1||(id%3==2&&std::fmod(ambientTime+id*.37f,2.4f)<1.15f);}
+void emergencyLight(float x,float y,float z,int id){
+    bool on=lightOn(id);Color hue=on?Color{.95f,.27f,.12f}:Color{.22f,.12f,.09f};
+    box(x-.25f,y-.1f,z-.13f,.5f,.22f,.26f,{.17f,.2f,.2f});
+    glDisable(GL_LIGHTING);box(x-.18f,y-.06f,z+.135f,.36f,.14f,.025f,hue);glEnable(GL_LIGHTING);
+    if(on)glow(x,.04f,z,1.1f,{.75f,.22f,.1f});
+}
+void lamp(float x,float z,bool warm,int id) {
     Color hue=warm?Color{.95f,.48f,.17f}:Color{.25f,.85f,.8f};
+    bool on=lightOn(id);
     rod(x,0,z,x,3.7f,z,.065f,{.15f,.23f,.23f});rod(x,3.7f,z,x+.65f,3.7f,z,.045f,{.22f,.3f,.29f});
     box(x+.35f,3.55f,z-.18f,.65f,.16f,.36f,{.09f,.16f,.17f});
-    glDisable(GL_LIGHTING);box(x+.4f,3.53f,z-.14f,.5f,.06f,.28f,hue);glEnable(GL_LIGHTING);
-    glow(x+.65f,.045f,z,2.3f,hue);
+    glDisable(GL_LIGHTING);box(x+.4f,3.53f,z-.14f,.5f,.06f,.28f,on?Color{1.f,.96f,.76f}:Color{.08f,.13f,.13f});glEnable(GL_LIGHTING);
+    if(on){glow(x+.65f,.045f,z,3.5f,hue,.12f);glow(x+.65f,.046f,z,1.7f,hue,.12f);}
 }
 Color gearColor(int g){const Color colors[]={{.7f,.78f,.8f},{.37f,.3f,.2f},{.85f,.32f,.1f},{.15f,.5f,.48f},{.26f,.31f,.42f},{.8f,.38f,.12f},{.17f,.32f,.5f},{.43f,.32f,.2f},{.4f,.48f,.5f},{.88f,.68f,.15f},{.16f,.4f,.6f},{.65f,.46f,.2f},{.64f,.17f,.13f}};return colors[g];}
 // Shared geometry for held weapons, ground loot and inventory previews.
@@ -384,8 +396,11 @@ void drawBuilding(const Building& b) {
         const Color finishes[]={{.24f,.34f,.33f},{.33f,.37f,.29f},{.19f,.32f,.35f},{.36f,.36f,.29f},{.24f,.29f,.3f}};
         for(const auto& room:b.rooms){const auto& r=room.bounds;box(r.x,.16f,r.z,r.w,.015f,r.d,finishes[room.finish]);
             for(float zz=r.z+.5f;zz<r.z+r.d;zz+=1)box(r.x,.18f,zz,r.w,.012f,.025f,{.13f,.24f,.25f});
-            label(r.x+.5f,.22f,r.z+r.d*.45f,room.name,{.72f,.83f,.72f});}
+            label(r.x+r.w*.7f-.45f,2.4f,r.z+r.d*.5f,room.name,{.72f,.83f,.72f});}
         for(const auto& p:b.partitions){box(p.x,.17f,p.z,p.w,.65f,p.d,wall);box(p.x,.82f,p.z,p.w,.05f,p.d,{.43f,.52f,.48f});}
+        for(size_t i=0;i<b.rooms.size();++i){const auto& r=b.rooms[i].bounds;
+            if(i%2==0)emergencyLight(r.x+r.w-.55f,1.25f,r.z+.55f,int(b.x+b.z)+int(i));
+        }
     }
     float outerHeight=inside?.55f:h,mid=x+w*.5f,center=b.doorCenter;
     if(b.entrance==DoorSide::North){box(x,0,z,w*.5f-.9f,outerHeight,.22f,wall);box(mid+.9f,0,z,w*.5f-.9f,outerHeight,.22f,wall);}
@@ -406,12 +421,30 @@ void drawBuilding(const Building& b) {
         box(xx,2.2f,center-.98f,.4f,.16f,1.96f,frame);}
     Vec entry=b.entrance==DoorSide::South?Vec{center,z+d+1.f}:b.entrance==DoorSide::North?Vec{center,z-1.f}:
         b.entrance==DoorSide::West?Vec{x-1.f,center}:Vec{x+w+1.f,center};
+    if(!inside){
+        emergencyLight(entry.x,2.55f,entry.z,int(x+z));
+    }
     for(int j=0;j<3;++j) {
         float wx=x+.65f+j*(w-1.8f)/3;
         if(!inside&&(b.entrance!=DoorSide::South||wx+.85f<center-.98f||wx>center+.98f)){
             box(wx,1.2f,z+d,.85f,1.05f,.04f,{.035f,.11f,.13f});box(wx,1.23f,z+d+.03f,.82f,.06f,.08f,{.35f,.45f,.42f});box(wx+.4f,1.2f,z+d+.04f,.04f,1.05f,.04f,{.32f,.41f,.38f});}
         float wz=z+.8f+j*1.8f;if(b.entrance!=DoorSide::East||wz+1.15f<center-.98f||wz>center+.98f)
             box(x+w,1.1f,wz,.04f,inside?.12f:1.1f,1.15f,{.05f,.18f,.19f});
+    }
+    if(!inside&&(b.type==BuildingKind::Lab||b.type==BuildingKind::Workshop||b.type==BuildingKind::Utility)){
+        // A cracked observation pane, with an empty corner and jagged surviving glass.
+        float wx=x+w*.62f,wy=1.25f,wz=z+d+.07f;
+        box(wx-.1f,wy-.1f,wz,2.1f,.08f,.09f,{.23f,.31f,.3f});
+        box(wx-.1f,wy+1.05f,wz,2.1f,.08f,.09f,{.23f,.31f,.3f});
+        box(wx-.1f,wy,wz,.08f,1.1f,.09f,{.23f,.31f,.3f});
+        box(wx+1.9f,wy,wz,.08f,1.1f,.09f,{.23f,.31f,.3f});
+        box(wx,wy,wz+.015f,1.2f,.95f,.025f,{.08f,.22f,.25f});
+        rod(wx+1.15f,wy+.95f,wz+.08f,wx+.55f,wy+.4f,wz+.08f,.018f,{.55f,.7f,.68f});
+        rod(wx+.55f,wy+.4f,wz+.08f,wx+.9f,wy+.12f,wz+.08f,.018f,{.55f,.7f,.68f});
+        // Ruptured wall pipe and kelp hanging from its lower joint.
+        rod(x+w+.3f,2.4f,z+2,x+w+.3f,1.3f,z+2,.11f,{.34f,.24f,.17f});
+        rod(x+w+.3f,1.3f,z+2,x+w+.3f,1.3f,z+3.1f,.11f,{.34f,.24f,.17f});
+        for(int strand=0;strand<3;++strand)rod(x+w+.3f,1.3f,z+3.f+strand*.1f,x+w+.4f+strand*.12f,.2f+strand*.18f,z+3.2f,.035f,{.1f,.31f,.22f});
     }
     for(const auto& f:world.districts[world.district].furniture)
         if(f.bounds.x>=x&&f.bounds.x<x+w&&f.bounds.z>=z&&f.bounds.z<z+d)drawFurniture(f);
@@ -649,8 +682,8 @@ void boundaryCurrent() {
     glLineWidth(1.f);glDepthMask(GL_TRUE);glEnable(GL_TEXTURE_2D);glEnable(GL_LIGHTING);
 }
 void decor() {
-    for(const auto& road:VILLAGE_ROADS){float dx=road.bx-road.ax,dz=road.bz-road.az,len=std::hypot(dx,dz);
-        for(float t=12;t<len;t+=24)lamp(road.ax+dx*t/len-dz/len*4,road.az+dz*t/len+dx/len*4,t<20);}
+    int lampId=0;for(const auto& road:VILLAGE_ROADS){float dx=road.bx-road.ax,dz=road.bz-road.az,len=std::hypot(dx,dz);
+        for(float t=12;t<len;t+=24)lamp(road.ax+dx*t/len-dz/len*4,road.az+dz*t/len+dx/len*4,t<20,lampId++);}
     for(int i=0;i<240;++i){float x=2.f+float((i*37)%(WORLD_SIZE-4)),z=2.f+float((i*53)%(WORLD_SIZE-4));
         if(world.blocked(world.district,{x,z},.5f)||onVillageRoad(x,z,1))continue;
         for(int j=0;j<4;++j){float h=.5f+(i%4)*.25f;rod(x+j*.15f,0,z,x+j*.15f+std::sin(ambientTime+i)*.15f,h,z+.12f,.045f,{.08f,.27f,.2f});}
@@ -662,6 +695,11 @@ void decor() {
     // Service pipes at the rear of the colony, with rusted collars and broken sections.
     for(int i=0;i<16;++i)rod(4+i*8.f,.65f,153.5f,10+i*8.f,.65f,153.5f,.2f,{.36f,.25f,.14f});
     auto& d=world.districts[world.district];
+    if(world.decoyTime>0){Vec p=world.decoyPos;float pulse=.6f+.4f*std::sin(ambientTime*12.f);
+        box(p.x-.22f,.05f,p.z-.18f,.44f,.2f,.36f,{.19f,.25f,.27f});
+        ellipsoid(p.x,.35f,p.z,.12f,.12f,.12f,{.9f*pulse,.48f*pulse,.13f});
+        glow(p.x,.045f,p.z,1.3f,{.8f,.43f,.12f},.07f*pulse);
+        if(distance(p,world.player)<8.f)label(p.x-.5f,.8f,p.z,"소음 유인",{.95f,.7f,.38f});}
     for(const auto& p:d.props){
         if(p.kind==4){box(p.x,0,p.z,p.w,p.h,p.d,{.32f,.27f,.17f});for(int j=0;j<3;++j)box(p.x, .2f+j*.3f,p.z+p.d+.01f,p.w,.06f,.02f,{.17f,.22f,.21f});}
         if(p.kind==5){box(p.x,.25f,p.z,p.w,.65f,p.d,{.26f,.3f,.28f});box(p.x+.4f,.9f,p.z+.1f,1.5f,.7f,p.d-.2f,{.17f,.27f,.28f});box(p.x+.45f,1.15f,p.z+p.d+.01f,1.3f,.35f,.02f,{.025f,.09f,.12f});for(int j=0;j<4;++j)ellipsoid(p.x+.5f+(j%2)*(p.w-1),.3f,p.z+(j/2)*p.d,.32f,.32f,.15f,{.04f,.08f,.09f});}
@@ -681,6 +719,16 @@ void decor() {
         }
         if(p.kind==10){box(p.x,.48f,p.z,p.w,.12f,p.d,{.30f,.24f,.17f});box(p.x,.75f,p.z,p.w,.45f,.12f,{.29f,.24f,.17f});for(int end=0;end<2;++end)box(p.x+(end?p.w-.2f:.05f),0,p.z+.1f,.14f,.52f,.14f,{.18f,.25f,.24f});}
         if(p.kind==11){ellipsoid(p.x+p.w*.5f,.27f,p.z+p.d*.5f,1.2f,.2f,1.2f,{.25f,.48f,.43f});rod(p.x+p.w*.5f,.25f,p.z+p.d*.5f,p.x+p.w*.5f,1.2f,p.z+p.d*.5f,.06f,{.45f,.65f,.61f});}
+        if(p.kind==12){ // Tipped service cart with loose tools.
+            box(p.x,.18f,p.z,p.w,.22f,p.d,{.29f,.35f,.32f});
+            box(p.x+.15f,.4f,p.z+.1f,p.w-.3f,.32f,p.d-.2f,{.35f,.27f,.18f});
+            rod(p.x-.2f,.25f,p.z+.1f,p.x+.2f,1.15f,p.z+.1f,.055f,{.38f,.42f,.37f});
+            for(int end=0;end<2;++end)ellipsoid(p.x+(end?.2f:p.w-.2f),.15f,p.z+p.d+.08f,.18f,.19f,.1f,{.08f,.1f,.1f});
+            rod(p.x+.4f,.75f,p.z+.35f,p.x+1.25f,.75f,p.z+.65f,.035f,{.58f,.55f,.39f});}
+        if(p.kind==13){ // A detached pressure pipe with sea growth.
+            rod(p.x,.38f,p.z+p.d*.5f,p.x+p.w,.38f,p.z+p.d*.5f,.22f,{.36f,.27f,.17f});
+            for(int j=0;j<3;++j){float xx=p.x+.25f+j*.45f;rod(xx,.3f,p.z+p.d*.5f,xx+.12f,.8f+j*.1f,p.z+p.d*.5f,.04f,{.11f,.33f,.23f});
+                ellipsoid(xx,.25f,p.z+p.d*.5f+.14f,.19f,.12f,.18f,{.28f,.48f,.38f});}}
     }
     for(const auto& drop:d.drops)if(!drop.taken){glPushMatrix();glTranslatef(drop.p.x,.28f,drop.p.z);gearModel(drop.gear);glPopMatrix();glow(drop.p.x,.05f,drop.p.z,.65f,{.65f,.52f,.2f});if(distance(drop.p,world.player)<3)label(drop.p.x,1.1f,drop.p.z,gearInfo(drop.gear).name,{.9f,.78f,.45f});}
     for(const auto& c:d.caches)if(!c.taken){itemModel(c.item,c.p.x,.05f,c.p.z);if(distance(c.p,world.player)<3)label(c.p.x-.3f,1.35f,c.p.z,itemInfo(c.item).name,{.7f,.86f,.66f});}
@@ -911,7 +959,7 @@ void hud() {
     else text(36,365,"공격 준비 완료",{.5f,.73f,.68f});
     mapPanel(false);
     rect(20,height-96.f,width-40.f,76,{.018f,.052f,.065f},.94f);
-    text(36,height-70.f,"WASD 이동   Shift 달리기   C 웅크리기   F 조명   E 상호작용   Space 근접 공격   마우스 왼쪽 작살   F5 저장",{.68f,.79f,.76f});
+    text(36,height-70.f,"WASD 이동   Shift 달리기   C 웅크리기   F 소음 유인 [배터리 25]   E 상호작용   Space 근접 공격   마우스 왼쪽 작살   F5 저장",{.68f,.79f,.76f});
     text(36,height-43.f,"1 산소 ["+std::to_string(world.bag[Air])+"]    2 식량 ["+std::to_string(world.bag[Food])+"]    3 치료제 ["+std::to_string(world.bag[Medicine])+"]    4 배터리 ["+std::to_string(world.bag[Battery])+"]    7 레이드    8/9 속도    0 무적    Tab 가방    M 지도    H 도움말    Esc 일시 정지");
     std::string prompt=world.prompt();
     if(!prompt.empty()){rect(width*.5f-230,height-152.f,460,34,{.035f,.13f,.14f},.95f);text(width*.5f-212,height-130.f,prompt,{.68f,.96f,.81f},true);}
@@ -933,7 +981,7 @@ void hud() {
             for(const char* line:{first,second,third}){text(x+40,cursor,line,{.85f,.91f,.89f},roomy);cursor+=row;}
             cursor+=roomy?10.f:5.f;
         };
-        section("탐색과 이동","WASD 이동  ·  Shift 달리기  ·  C 웅크리기  ·  F 조명",
+        section("탐색과 이동","WASD 이동  ·  Shift 달리기  ·  C 웅크리기  ·  F 소음 유인",
             "E 상호작용: 가구 조사, 물자 줍기, 중계기 수리","대피소에서 산소와 배터리를 보충할 수 있습니다.");
         section("전투와 물자","마우스 조준  ·  왼쪽 클릭 작살  ·  Space 근접 공격",
             "Tab 가방과 장비  ·  1~4 물자 사용","0 무적  ·  7 레이드 시작  ·  8/9 이동 속도");
@@ -990,7 +1038,7 @@ void render() {
     glEnable(GL_DEPTH_TEST);glEnable(GL_LIGHTING);glEnable(GL_LIGHT0);glEnable(GL_COLOR_MATERIAL);glColorMaterial(GL_FRONT_AND_BACK,GL_AMBIENT_AND_DIFFUSE);glEnable(GL_NORMALIZE);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
     glMatrixMode(GL_PROJECTION);glLoadIdentity();float aspect=static_cast<float>(width)/height;glOrtho(-zoom*aspect,zoom*aspect,-zoom,zoom,-100,100);
     glMatrixMode(GL_MODELVIEW);glLoadIdentity();glRotatef(35.264f,1,0,0);glRotatef(-45,0,1,0);glTranslatef(-cameraX,-.7f,-cameraZ);
-    GLfloat pos[]={-10,30,15,0},diffuse[]={.60f,.78f,.79f,1},ambient[]={.37f,.47f,.48f,1};
+    GLfloat pos[]={-10,30,15,0},diffuse[]={.37f,.49f,.53f,1},ambient[]={.26f,.33f,.36f,1};
     glLightfv(GL_LIGHT0,GL_POSITION,pos);glLightfv(GL_LIGHT0,GL_DIFFUSE,diffuse);glLightModelfv(GL_LIGHT_MODEL_AMBIENT,ambient);
     glEnable(GL_FOG);GLfloat fog[]={.025f,.075f,.10f,1};glFogfv(GL_FOG_COLOR,fog);glFogi(GL_FOG_MODE,GL_EXP2);glFogf(GL_FOG_DENSITY,.012f);
     glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,stone);
@@ -1065,7 +1113,7 @@ void key(unsigned char k,int,int) {
     if(k>='1'&&k<='4')world.consume(static_cast<Item>(k-'1'));
     if(world.mode!=Mode::Playing&&world.mode!=Mode::Raid&&world.mode!=Mode::Boarding)return;
     if(k=='c')world.crouch=!world.crouch;
-    if(k=='f'&&world.battery>0)world.lamp=!world.lamp;
+    if(k=='f')world.deployDecoy();
     if(k=='e'){
         Mode previous=world.mode;
         int furniture=world.nearbyFurniture();

@@ -85,6 +85,8 @@ struct World {
     float attackDuration = 0;
     float health = 100, oxygen = 100, hunger = 100, stamina = 100, battery = 100;
     float time = 0, cooldown = 0, hurt = 0, noise = 0, attackFx = 0, messageTime = 0;
+    Vec decoyPos{};
+    float decoyTime = 0;
     Vec viewCenter{6,21};
     float viewZoom = 17, viewAspect = 1.7f;
     float raidTime = 0, extractionTime = 0;
@@ -112,6 +114,7 @@ struct World {
     void attack(bool ranged);
     void aimAt(Vec target);
     void consume(Item item);
+    void deployDecoy();
     void toggleInvincible();
     void adjustSpeed(int direction);
     float speedMultiplier() const;

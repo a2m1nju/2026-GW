@@ -26,6 +26,10 @@ bool onRescueBoardingArea(Vec p) {
     return pier||gangway||deck;
 }
 float clamp(float v) { return std::max(0.f, std::min(100.f, v)); }
+bool nearBounds(Vec p,float x,float z,float w,float depth,float xMargin,float nearZMargin,float farZMargin){
+    return p.x>x-xMargin&&p.x<x+w+xMargin&&p.z>z-nearZMargin&&p.z<z+depth+farZMargin;
+}
+bool activeMode(Mode mode){return mode==Mode::Playing||mode==Mode::Raid||mode==Mode::Boarding;}
 void building(District& d,float x,float z,float w,float depth,float h,const char* name,int style,BuildingKind type) {
     int variant=static_cast<int>(d.buildings.size());
     const int rows=(depth>=14&&(w>=15||depth>=17))?3:2;
@@ -215,11 +219,18 @@ void World::reset(unsigned int seed) {
             {58,62,1.1f,1.1f,2.8f,9},{88,60,1.1f,1.1f,3.1f,9},{57,88,1.1f,1.1f,2.9f,9},{90,87,1.1f,1.1f,3.2f,9},
             {63,66,2.1f,.6f,.8f,10},{85,84,2.1f,.6f,.8f,10},{70,86,2.1f,.6f,.8f,10},
             {74,76,2.2f,2.2f,.65f,11},{5,115,.25f,10,1.3f,7}};
+        // Abandoned maintenance carts and split pipe sections sit beside service buildings.
+        for(const auto& b:d.buildings)if(b.type==BuildingKind::Workshop||b.type==BuildingKind::Lab||b.type==BuildingKind::Utility){
+            float px=b.entrance==DoorSide::East?b.x+b.w+1.5f:b.x+1.2f;
+            float pz=b.entrance==DoorSide::East?b.z+1.2f:b.z+b.d+1.5f;
+            Vec site{px+.7f,pz+.45f};
+            if(!blocked(0,site,1.f))d.props.push_back({px,pz,1.4f,.9f,.85f,b.type==BuildingKind::Lab?13:12});
+        }
         // Place one relay in each broad part of the village, on a clear road approach.
         std::vector<Vec> relaySites;
         for(int z=8;z<WORLD_SIZE-8;z+=2)for(int x=8;x<WORLD_SIZE-8;x+=2){Vec p{float(x)+.5f,float(z)+.5f};
             if(!onVillageRoad(p.x,p.z,2.5f)||blocked(0,p,1.5f)||distance(p,SHELTER)<13||p.x<32&&p.z<35)continue;
-            bool near=false;for(const auto& prop:d.props)if(p.x>prop.x-2.5f&&p.x<prop.x+prop.w+2.5f&&p.z>prop.z-2.5f&&p.z<prop.z+prop.d+2.5f){near=true;break;}
+            bool near=false;for(const auto& prop:d.props)if(nearBounds(p,prop.x,prop.z,prop.w,prop.d,2.5f,2.5f,2.5f)){near=true;break;}
             if(!near)relaySites.push_back(p);
         }
         std::shuffle(relaySites.begin(),relaySites.end(),rng);
@@ -235,19 +246,19 @@ void World::reset(unsigned int seed) {
         auto scatter=[](unsigned int value){value^=value>>16;value*=0x7feb352du;value^=value>>15;value*=0x846ca68bu;return value^(value>>16);};
         for(int n=0;n<150;++n){float x=5.f+float(scatter(unsigned(n)+17u)%148),z=5.f+float(scatter(unsigned(n)+1091u)%148);
             if(onVillageRoad(x,z,5)||x>53&&x<96&&z>53&&z<96)continue;
-            bool near=false;for(const auto& b:d.buildings)if(x>b.x-3&&x<b.x+b.w+3&&z>b.z-3&&z<b.z+b.d+5){near=true;break;}
+            bool near=false;for(const auto& b:d.buildings)if(nearBounds({x,z},b.x,b.z,b.w,b.d,3,3,5)){near=true;break;}
             for(const auto& relay:districts)if(distance({x,z},relay.relay)<4)near=true;
             if(distance({x,z},SHELTER)<5)near=true;
-            for(const auto& p:d.props)if(x>p.x-2&&x<p.x+p.w+2&&z>p.z-2&&z<p.z+p.d+2){near=true;break;}
+            for(const auto& p:d.props)if(nearBounds({x,z},p.x,p.z,p.w,p.d,2,2,2)){near=true;break;}
             if(!near)d.props.push_back({x,z,.9f,.9f,2.2f+float(n%5)*.35f,9});}
         const Vec groves[]={{18,111},{132,120},{137,35},{23,75},{77,143}};
         for(int n=0;n<350;++n){int cluster=n%5,k=n/5;
             float x=groves[cluster].x+float(scatter(unsigned(k)+unsigned(cluster)*701u)%45)-22;
             float z=groves[cluster].z+float(scatter(unsigned(k)+unsigned(cluster)*701u+1531u)%45)-22;
             if(x<4||z<4||x>WORLD_SIZE-5||z>WORLD_SIZE-5||onVillageRoad(x,z,4)||x>53&&x<97&&z>54&&z<98)continue;
-            bool near=false;for(const auto& b:d.buildings)if(x>b.x-2.5f&&x<b.x+b.w+2.5f&&z>b.z-2.5f&&z<b.z+b.d+4){near=true;break;}
+            bool near=false;for(const auto& b:d.buildings)if(nearBounds({x,z},b.x,b.z,b.w,b.d,2.5f,2.5f,4)){near=true;break;}
             for(const auto& relay:districts)if(distance({x,z},relay.relay)<4)near=true;
-            for(const auto& p:d.props)if(x>p.x-1.4f&&x<p.x+p.w+1.4f&&z>p.z-1.4f&&z<p.z+p.d+1.4f){near=true;break;}
+            for(const auto& p:d.props)if(nearBounds({x,z},p.x,p.z,p.w,p.d,1.4f,1.4f,1.4f)){near=true;break;}
             if(!near)d.props.push_back({x,z,.85f,.85f,2.4f+float(k%6)*.3f,9});}
         for(const auto& prop:d.props)d.walls.push_back(prop);
         auto roll=[&](int maximum){return std::uniform_int_distribution<int>(0,maximum)(rng);};
@@ -284,7 +295,7 @@ void World::reset(unsigned int seed) {
         std::vector<Vec> places;
         for(int z=3;z<grid-3;++z)for(int x=3;x<grid-3;++x){
             Vec p{x+.5f,z+.5f};if(!reached[z*grid+x]||!onVillageRoad(p.x,p.z,3))continue;
-            bool near=false;for(const auto& b:d.buildings)if(p.x>b.x-1.5f&&p.x<b.x+b.w+1.5f&&p.z>b.z-1.5f&&p.z<b.z+b.d+1.5f){near=true;break;}
+            bool near=false;for(const auto& b:d.buildings)if(nearBounds(p,b.x,b.z,b.w,b.d,1.5f,1.5f,1.5f)){near=true;break;}
             for(const auto& relay:districts)if(distance(p,relay.relay)<3)near=true;
             if(!near&&distance(p,SHELTER)>3)places.push_back(p);
         }
@@ -322,7 +333,7 @@ void World::reset(unsigned int seed) {
                     if(std::max(std::abs(x-int(anchor.x)),std::abs(z-int(anchor.z)))!=radius||!reached[z*grid+x])continue;
                     Vec candidate{x+.5f,z+.5f};if(blocked(0,candidate,.35f))continue;
                     bool near=false;
-                    for(const auto& b:d.buildings)if(candidate.x>b.x-1.f&&candidate.x<b.x+b.w+1.f&&candidate.z>b.z-1.f&&candidate.z<b.z+b.d+1.f){near=true;break;}
+                    for(const auto& b:d.buildings)if(nearBounds(candidate,b.x,b.z,b.w,b.d,1.f,1.f,1.f)){near=true;break;}
                     for(const auto& c:d.creatures)if(distance(candidate,c.p)<1.5f){near=true;break;}
                     if(!near&&distance(candidate,SHELTER)>5.f){p=candidate;found=true;break;}
                 }
@@ -441,7 +452,7 @@ void World::startShelterRaid(bool shortcut) {
     say("구조 신호 발신! 마을의 괴물들이 신호를 향해 몰려옵니다.");
 }
 void World::interact() {
-    if(mode!=Mode::Playing&&mode!=Mode::Raid&&mode!=Mode::Boarding)return;
+    if(!activeMode(mode))return;
     if(mode==Mode::Boarding&&onRescueBoardingArea(player)){mode=Mode::Extraction;extractionTime=0;say("구조선 오르페우스가 출항합니다.");return;}
     if(district==0&&distance(player,SHELTER)<2) {
         if(mode==Mode::Playing&&repairedCount()==3){startShelterRaid();return;}
@@ -470,13 +481,22 @@ void World::interact() {
     say("상호작용할 대상이 없습니다. 수납 가구·물자·중계기에 접근하세요.");
 }
 void World::consume(Item item) {
-    if(mode!=Mode::Playing&&mode!=Mode::Raid&&mode!=Mode::Boarding&&mode!=Mode::Inventory)return;
+    if(!activeMode(mode)&&mode!=Mode::Inventory)return;
     float* value=nullptr;
     if(item==Air)value=&oxygen; if(item==Food)value=&hunger;
     if(item==Medicine)value=&health; if(item==Battery)value=&battery;
     if(!value||bag[item]<=0){say("해당 물자가 없습니다.");return;}
     if(*value>=100){say("이미 가득 찼습니다. 물자는 사용하지 않았습니다.");return;}
     --bag[item];*value=clamp(*value+(item==Medicine?45.f:60.f));say("물자를 사용했습니다.");
+}
+void World::deployDecoy() {
+    if(!activeMode(mode))return;
+    if(decoyTime>0){say("소음 유인 장치가 이미 작동 중입니다.");return;}
+    if(battery<25.f){say("소음 유인 장치에 배터리 25가 필요합니다.");return;}
+    Vec site{player.x+facing.x*2.f,player.z+facing.z*2.f};
+    if(blocked(district,site,.35f)||!visible(player,site)){say("그 방향에는 장치를 설치할 수 없습니다.");return;}
+    battery-=25.f;decoyPos=site;decoyTime=10.f;
+    say("소음 유인 장치 가동 / 10초 동안 괴물을 유인합니다.");
 }
 void World::aimAt(Vec target) {
     mouseAiming=true;
@@ -530,7 +550,7 @@ void World::attack(bool ranged) {
 }
 void World::update(float dt, Vec input, bool run) {
     if(mode==Mode::Extraction){extractionTime+=std::min(.05f,std::max(0.f,dt));if(extractionTime>=11.f)mode=Mode::Won;return;}
-    if(mode!=Mode::Playing&&mode!=Mode::Raid&&mode!=Mode::Boarding)return;
+    if(!activeMode(mode))return;
     dt=std::min(.05f,std::max(0.f,dt));float previousTime=time;time+=dt;
     // Reinforcements arrive every 15 seconds normally, or every 8 seconds during the raid.
     const float spawnInterval=mode==Mode::Playing?15.f:8.f;
@@ -548,7 +568,7 @@ void World::update(float dt, Vec input, bool run) {
                 int index=int(p.z)*WORLD_SIZE+int(p.x);
                 if(index<0||index>=int(alarmWalkable.size())||!alarmWalkable[index])continue;
                 bool near=false;for(const auto& b:districts[district].buildings)
-                    if(p.x>b.x-1.f&&p.x<b.x+b.w+1.f&&p.z>b.z-1.f&&p.z<b.z+b.d+1.f){near=true;break;}
+                    if(nearBounds(p,b.x,b.z,b.w,b.d,1.f,1.f,1.f)){near=true;break;}
                 for(const auto& c:mobs)if(c.health>0&&distance(p,c.p)<2.f){near=true;break;}
                 if(near)continue;
                 int kind=int(mobs.size())%2;
@@ -576,6 +596,7 @@ void World::update(float dt, Vec input, bool run) {
         }
     }
     cooldown=std::max(0.f,cooldown-dt);hurt=std::max(0.f,hurt-dt);noise=std::max(0.f,noise-dt);
+    decoyTime=std::max(0.f,decoyTime-dt);
     attackFx=std::max(0.f,attackFx-dt);messageTime=std::max(0.f,messageTime-dt);
     const float length=std::hypot(input.x,input.z);moving=length>0;
     sprint=run&&!crouch&&stamina>5&&moving;
@@ -604,7 +625,8 @@ void World::update(float dt, Vec input, bool run) {
     for(auto& c:districts[district].creatures) {
         if(c.health<=0)continue;
         c.bite=std::max(0.f,c.bite-dt);float d=distance(c.p,player);
-        if(!alarm&&d>CHASE_BREAK_DISTANCE&&(c.memory>0||c.searchTime>0)) {
+        bool lured=decoyTime>0&&distance(c.p,decoyPos)<22.f;
+        if(!alarm&&!lured&&d>CHASE_BREAK_DISTANCE&&(c.memory>0||c.searchTime>0)) {
             c.memory=c.searchTime=0;
             c.indoorPursuitBuilding=-1;
             c.path.clear();c.pathIndex=0;c.repath=0;
@@ -612,8 +634,9 @@ void World::update(float dt, Vec input, bool run) {
         float hearing=sprint?11.f:(crouch?2.2f:5.f);if(noise>0)hearing=14.f;
         float sight=lamp?10.f:4.f;
         bool canDetect=currentBuilding<0||c.indoorPursuitBuilding==currentBuilding;
-        bool detected=alarm||(!safe&&canDetect&&((d<sight&&visible(c.p,player))||(d<hearing&&(moving||noise>0))));
-        if(detected){c.memory=5;c.target=player;c.searchTime=0;}
+        bool detected=!lured&&(alarm||(!safe&&canDetect&&((d<sight&&visible(c.p,player))||(d<hearing&&(moving||noise>0)))));
+        if(lured){c.memory=1.f;c.target=decoyPos;c.searchTime=0;}
+        else if(detected){c.memory=5;c.target=player;c.searchTime=0;}
         else {
             float previous=c.memory;c.memory=std::max(0.f,c.memory-dt);
             if(previous>0&&c.memory<=0){c.searchTime=4;c.searchAnchor=c.target;c.indoorPursuitBuilding=-1;}
@@ -625,7 +648,7 @@ void World::update(float dt, Vec input, bool run) {
         float step=dt*(c.memory>0?(c.kind==0?2.2f:1.65f):(c.searchTime>0?1.1f:.65f))*(alarm?1.6f:1.f);
         Vec waypoint=goal;
         bool usingFlow=false;
-        if(alarm&&d>3.f&&!alarmFlow.empty()){
+        if(alarm&&!lured&&d>3.f&&!alarmFlow.empty()){
             int x=static_cast<int>(c.p.x),z=static_cast<int>(c.p.z);
             if(x>=1&&z>=1&&x<WORLD_SIZE-1&&z<WORLD_SIZE-1){
                 int here=z*WORLD_SIZE+x,best=alarmFlow[here],bx=x,bz=z;
@@ -657,12 +680,13 @@ bool World::save(std::ostream& out) const {
     Mode active=mode==Mode::Paused||mode==Mode::Inventory||mode==Mode::Map?pausedFrom:mode;
     if(active!=Mode::Playing&&active!=Mode::Raid&&active!=Mode::Boarding)return false;
     std::ostringstream buffer;std::ostream& data=buffer;
-    data<<std::setprecision(9)<<"NEREID_SAVE 1 "<<worldSeed<<'\n';
+    data<<std::setprecision(9)<<"NEREID_SAVE 2 "<<worldSeed<<'\n';
     data<<int(active)<<' '<<district<<' '<<playerBuilding<<' '<<kills<<' '<<speedStep<<' '
        <<lamp<<' '<<crouch<<' '<<invincible<<'\n';
     data<<player.x<<' '<<player.z<<' '<<facing.x<<' '<<facing.z<<'\n';
     data<<health<<' '<<oxygen<<' '<<hunger<<' '<<stamina<<' '<<battery<<' '
        <<time<<' '<<raidTime<<' '<<cooldown<<' '<<noise<<'\n';
+    data<<decoyPos.x<<' '<<decoyPos.z<<' '<<decoyTime<<'\n';
     for(int value:bag)data<<value<<' ';data<<'\n';
     for(int value:gearBag)data<<value<<' ';data<<'\n';
     for(int value:equipped)data<<value<<' ';data<<'\n';
@@ -701,7 +725,7 @@ bool World::load(std::istream& in) {
     if(hash!=expected)return false;
     std::istringstream parsed(payload);std::istream& data=parsed;
     std::string magic;int version=0;unsigned int seed=0;
-    if(!(data>>magic>>version>>seed)||magic!="NEREID_SAVE"||version!=1||seed==0)return false;
+    if(!(data>>magic>>version>>seed)||magic!="NEREID_SAVE"||(version!=1&&version!=2)||seed==0)return false;
     World restored;restored.reset(seed);
     int active=0,lampValue=0,crouchValue=0,invincibleValue=0;
     if(!(data>>active>>restored.district>>restored.playerBuilding>>restored.kills>>restored.speedStep
@@ -713,6 +737,9 @@ bool World::load(std::istream& in) {
     if(!(data>>restored.player.x>>restored.player.z>>restored.facing.x>>restored.facing.z
            >>restored.health>>restored.oxygen>>restored.hunger>>restored.stamina>>restored.battery
            >>restored.time>>restored.raidTime>>restored.cooldown>>restored.noise))return false;
+    if(version>=2&&(!(data>>restored.decoyPos.x>>restored.decoyPos.z>>restored.decoyTime)
+       ||!std::isfinite(restored.decoyPos.x)||!std::isfinite(restored.decoyPos.z)
+       ||!std::isfinite(restored.decoyTime)||restored.decoyTime<0||restored.decoyTime>10.f))return false;
     for(int& value:restored.bag)if(!(data>>value)||value<0||value>100000)return false;
     for(int& value:restored.gearBag)if(!(data>>value)||value<0||value>100000)return false;
     for(int& value:restored.equipped)if(!(data>>value)||value< -1||value>=GearCount)return false;
@@ -831,6 +858,8 @@ int RunTests() {
         spawnRules=spawnRules&&salvageScrap>=9;
     }
     check(spawnRules,"random seeds keep outdoor loot reachable and enough scrap for three relays");
+    int abandonedProps=0;for(const auto& prop:w.districts[0].props)if(prop.kind==12||prop.kind==13)++abandonedProps;
+    check(abandonedProps>=3,"service buildings have abandoned equipment props");
     check(creatureSpawns,"random seeds place every creature clear of walls and buildings");
     {World growing;growing.reset(12345);growing.mode=Mode::Playing;growing.time=14.99f;
         growing.viewCenter=growing.player;growing.viewZoom=9;growing.viewAspect=1.6f;
@@ -871,6 +900,18 @@ int RunTests() {
     w.districts[0].creatures.push_back({{20,21},{20,21},{20,21},75,0,0,0});
     w.attack(true);check(w.kills==1&&w.bag[Harpoon]==7,"ranged combat and ammunition");
     w.cooldown=0;w.bag[Harpoon]=0;w.attack(true);check(w.bag[Harpoon]==0,"empty ammunition boundary");
+    {World lure;lure.reset(12345);lure.mode=Mode::Playing;lure.player={20,21};lure.facing={1,0};
+        lure.districts[0].creatures[0]={{26,21},{26,21},{26,21},75,0,0,0};
+        lure.deployDecoy();
+        check(lure.battery==75&&lure.decoyTime==10.f&&lure.decoyPos.x==22.f,"decoy uses 25 battery for ten seconds");
+        lure.update(.05f,{0,0},false);
+        check(lure.districts[0].creatures[0].target.x==lure.decoyPos.x,"nearby creature pursues the decoy instead of the player");
+        std::stringstream saved;check(lure.save(saved),"active decoy can be saved");
+        World restored;check(restored.load(saved)&&restored.decoyTime>9.f&&restored.decoyPos.x==22.f,"active decoy survives loading");
+        lure.decoyTime=.01f;lure.update(.02f,{0,0},false);
+        check(lure.decoyTime==0.f,"decoy stops after its ten-second duration");
+        lure.battery=24.f;lure.decoyTime=0;lure.deployDecoy();
+        check(lure.decoyTime==0&&lure.battery==24.f,"insufficient battery cannot deploy a decoy");}
     w.reset(12345);w.mode=Mode::Playing;w.player={20,21};w.lamp=false;w.crouch=true;
     w.districts[0].creatures.clear();w.districts[0].creatures.push_back({{26,21},{26,21},{26,21},75,0,0,0});
     w.update(.05f,{0,0},false);check(w.districts[0].creatures[0].memory==0,"unlit stealth avoids detection");
