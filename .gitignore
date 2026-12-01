@@ -40,3 +40,7 @@
 /.migration/
 /build/
 /survival_preview.bmp
+
+# Playable Windows build
+!/Play/
+!/Play/SimpleGame.exe
