@@ -1019,7 +1019,7 @@ void idle() {
     updateMusic(dt);
     if(!capture&&!showHelp){Vec v{static_cast<float>((held['d']||arrows[3])-(held['a']||arrows[2])),static_cast<float>((held['s']||arrows[1])-(held['w']||arrows[0]))};
         bool focused=glfwGetWindowAttrib(gameWindow,GLFW_FOCUSED)!=0;
-        if(focused)world.update(dt,v,platform::ShiftDown(gameWindow));else {std::fill(held,held+256,false);std::fill(arrows,arrows+4,false);if(world.mode==Mode::Playing||world.mode==Mode::Raid||world.mode==Mode::Boarding){world.pausedFrom=world.mode;world.mode=Mode::Paused;}}
+        if(focused){world.viewCenter={cameraX,cameraZ};world.viewZoom=zoom;world.viewAspect=float(width)/height;world.update(dt,v,platform::ShiftDown(gameWindow));}else {std::fill(held,held+256,false);std::fill(arrows,arrows+4,false);if(world.mode==Mode::Playing||world.mode==Mode::Raid||world.mode==Mode::Boarding){world.pausedFrom=world.mode;world.mode=Mode::Paused;}}
     }
     finishEnding();
     if(world.mode==Mode::Playing||world.mode==Mode::Raid||world.mode==Mode::Boarding){

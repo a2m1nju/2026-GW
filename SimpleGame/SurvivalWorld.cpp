@@ -41,7 +41,7 @@ void building(District& d,float x,float z,float w,float depth,float h,const char
         float gap=roadDistanceSquared(approaches[side].x,approaches[side].z,road);
         if(gap<bestDistance){bestDistance=gap;bestSide=side;}}
     DoorSide entrance=static_cast<DoorSide>(bestSide);
-    float center=bestSide<2?mid:sideCenter;
+    float center=bestSide<2?mid:z+depth*.5f;
     Building b{x,z,w,depth,h,name,style+variant,type,entrance,center,{},{}};
     auto exterior=[&](DoorSide side,Box first,Box second,Box solid){
         if(entrance==side){d.walls.push_back(first);d.walls.push_back(second);}
@@ -55,19 +55,35 @@ void building(District& d,float x,float z,float w,float depth,float h,const char
         {"식품 매장","냉장 창고","계산대","직원 휴게실","물류실","예비 창고"},{"부품 창고","정비 작업실","장비실","제어실","배전실","조립실"},
         {"표본 연구실","배양실","관측실","기록실","분석실","격리실"},{"추모실","유물 보관실","예배실","관리실","기록 보관실","대기실"},
         {"보관실","설비실","보관실","설비실","관리실","예비 설비실"}};
-    float rw=w*.5f-1.25f;
-    for(int row=0;row<rows;++row)for(int side=0;side<2;++side){
-        int n=row*2+side;float rd=edges[row+1]-edges[row];
-        float rx=side?mid+1.05f:x+.25f,rz=z+edges[row]+.25f;
-        b.rooms.push_back({{rx,rz,rw,rd-.5f,.02f,0},roomNames[static_cast<int>(type)][n],(static_cast<int>(type)*2+n+variant)%5});
-    }
     auto wall=[&](Box v){b.partitions.push_back(v);d.walls.push_back(v);};
-    // A continuous central corridor joins all rooms and the entrance. Each room has a 1.8 m doorway.
-    for(int side=0;side<2;++side){float xx=side?mid+1:mid-1.2f;
-        for(int row=0;row<rows;++row){float rz=z+edges[row],rd=edges[row+1]-edges[row],door=rz+rd*.5f;
-            wall({xx,rz,.2f,rd*.5f-.9f,2.5f,3});wall({xx,door+.9f,.2f,rd*.5f-.9f,2.5f,3});}}
-    for(int row=1;row<rows;++row){float boundary=z+edges[row];
-        wall({x+.22f,boundary,rw,.2f,2.5f,3});wall({mid+1.2f,boundary,rw-.2f,.2f,2.5f,3});}
+    // Rotate the corridor and room grid for east-facing entrances.
+    if(entrance==DoorSide::East){
+        float cuts[4]={0,0,0,w};
+        if(rows==2){cuts[1]=w*(.43f+.05f*float(variant%3));cuts[2]=w;}
+        else{cuts[1]=w*(.30f+.015f*float(variant%3));cuts[2]=w*(.65f+.015f*float(variant%2));}
+        float roomDepth=depth*.5f-1.25f;
+        for(int row=0;row<rows;++row)for(int side=0;side<2;++side){
+            int n=row*2+side;float width=cuts[row+1]-cuts[row];
+            b.rooms.push_back({{x+cuts[row]+.25f,side?center+1.05f:z+.25f,width-.5f,roomDepth,.02f,0},roomNames[static_cast<int>(type)][n],(static_cast<int>(type)*2+n+variant)%5});
+        }
+        for(int side=0;side<2;++side){float zz=side?center+1:center-1.2f;
+            for(int row=0;row<rows;++row){float rx=x+cuts[row],width=cuts[row+1]-cuts[row],door=rx+width*.5f;
+                wall({rx,zz,width*.5f-.9f,.2f,2.5f,3});wall({door+.9f,zz,width*.5f-.9f,.2f,2.5f,3});}}
+        for(int row=1;row<rows;++row){float boundary=x+cuts[row];
+            wall({boundary,z+.22f,.2f,roomDepth,2.5f,3});wall({boundary,center+1.2f,.2f,roomDepth-.2f,2.5f,3});}
+    }else{
+        float rw=w*.5f-1.25f;
+        for(int row=0;row<rows;++row)for(int side=0;side<2;++side){
+            int n=row*2+side;float rd=edges[row+1]-edges[row];
+            float rx=side?mid+1.05f:x+.25f,rz=z+edges[row]+.25f;
+            b.rooms.push_back({{rx,rz,rw,rd-.5f,.02f,0},roomNames[static_cast<int>(type)][n],(static_cast<int>(type)*2+n+variant)%5});
+        }
+        for(int side=0;side<2;++side){float xx=side?mid+1:mid-1.2f;
+            for(int row=0;row<rows;++row){float rz=z+edges[row],rd=edges[row+1]-edges[row],door=rz+rd*.5f;
+                wall({xx,rz,.2f,rd*.5f-.9f,2.5f,3});wall({xx,door+.9f,.2f,rd*.5f-.9f,2.5f,3});}}
+        for(int row=1;row<rows;++row){float boundary=z+edges[row];
+            wall({x+.22f,boundary,rw,.2f,2.5f,3});wall({mid+1.2f,boundary,rw-.2f,.2f,2.5f,3});}
+    }
     d.buildings.push_back(b);
 }
 void furnish(District& d,int house,int area) {
@@ -101,6 +117,8 @@ void furnish(District& d,int house,int area) {
         default:break;}
         // Decorative shelves use the same model but are not additional searchable containers.
         if(main==FurnitureKind::Shelf)main=FurnitureKind::Workbench;
+        // East-facing rooms need furniture against the far exterior corner, away from corridor doors.
+        if(b.entrance==DoorSide::East){add(main,r.x+r.w-1.4f,n%2?r.z+r.d-1.4f:r.z+.35f,1.05f,1.05f,1,{});continue;}
         add(main,px,pz,compact?1.05f:1.6f,compact?1.05f:1.6f,1,{});
         if(compact)continue;
         if(b.type==BuildingKind::Home&&n==3){add(FurnitureKind::Toilet,r.x+r.w-1.15f,pz,.75f,.9f,.9f,{});add(FurnitureKind::Sink,r.x+r.w-1.15f,r.z+.4f,.75f,.7f,.9f,{});}
@@ -295,8 +313,20 @@ void World::reset(unsigned int seed) {
             d.drops.push_back({*chosen,equipment[n]});places.erase(chosen);
         }
         for(int j=0;j<36;++j) {
-            Vec p{24.f+static_cast<float>((j*17)%128),23.f+static_cast<float>((j*31)%127)};
-            if(j<8)p={24.f+static_cast<float>(j*6),19.f+static_cast<float>(j%3)};
+            Vec anchor{24.f+static_cast<float>((j*17)%128),23.f+static_cast<float>((j*31)%127)};
+            if(j<8)anchor={24.f+static_cast<float>(j*6),19.f+static_cast<float>(j%3)};
+            Vec p{};bool found=false;
+            // Keep the intended spread, but place each creature on reachable outdoor ground.
+            for(int radius=0;radius<grid&&!found;++radius)for(int z=std::max(1,int(anchor.z)-radius);z<=std::min(grid-2,int(anchor.z)+radius)&&!found;++z)
+                for(int x=std::max(1,int(anchor.x)-radius);x<=std::min(grid-2,int(anchor.x)+radius);++x){
+                    if(std::max(std::abs(x-int(anchor.x)),std::abs(z-int(anchor.z)))!=radius||!reached[z*grid+x])continue;
+                    Vec candidate{x+.5f,z+.5f};if(blocked(0,candidate,.35f))continue;
+                    bool near=false;
+                    for(const auto& b:d.buildings)if(candidate.x>b.x-1.f&&candidate.x<b.x+b.w+1.f&&candidate.z>b.z-1.f&&candidate.z<b.z+b.d+1.f){near=true;break;}
+                    for(const auto& c:d.creatures)if(distance(candidate,c.p)<1.5f){near=true;break;}
+                    if(!near&&distance(candidate,SHELTER)>5.f){p=candidate;found=true;break;}
+                }
+            if(!found)throw std::runtime_error("No reachable outdoor creature spawn");
             d.creatures.push_back({p,p,p,75.f+20*(j%2),0,0,j%2,(j/2+i)%4});
         }
     }
@@ -501,7 +531,32 @@ void World::attack(bool ranged) {
 void World::update(float dt, Vec input, bool run) {
     if(mode==Mode::Extraction){extractionTime+=std::min(.05f,std::max(0.f,dt));if(extractionTime>=11.f)mode=Mode::Won;return;}
     if(mode!=Mode::Playing&&mode!=Mode::Raid&&mode!=Mode::Boarding)return;
-    dt=std::min(.05f,std::max(0.f,dt));time+=dt;
+    dt=std::min(.05f,std::max(0.f,dt));float previousTime=time;time+=dt;
+    // Reinforcements arrive every 15 seconds normally, or every 8 seconds during the raid.
+    const float spawnInterval=mode==Mode::Playing?15.f:8.f;
+    if(int(previousTime/spawnInterval)!=int(time/spawnInterval)){
+        auto& mobs=districts[district].creatures;
+        size_t alive=0;for(const auto& c:mobs)if(c.health>0)++alive;
+        if(alive<60&&mobs.size()<500){
+            std::mt19937 spawnRng(worldSeed^unsigned(int(time/spawnInterval)*0x9e3779b9u));
+            std::uniform_int_distribution<int> cell(2,WORLD_SIZE-3);
+            for(int attempt=0;attempt<300;++attempt){Vec p{cell(spawnRng)+.5f,cell(spawnRng)+.5f};
+                float dx=p.x-viewCenter.x,dz=p.z-viewCenter.z;
+                bool offscreen=std::abs((dx-dz)*.7071068f)>viewZoom*viewAspect+4.f||
+                    std::abs((dx+dz)*.4082483f)>viewZoom+4.f;
+                if(!offscreen||distance(p,player)<18.f||distance(p,player)>65.f||blocked(district,p,.4f))continue;
+                int index=int(p.z)*WORLD_SIZE+int(p.x);
+                if(index<0||index>=int(alarmWalkable.size())||!alarmWalkable[index])continue;
+                bool near=false;for(const auto& b:districts[district].buildings)
+                    if(p.x>b.x-1.f&&p.x<b.x+b.w+1.f&&p.z>b.z-1.f&&p.z<b.z+b.d+1.f){near=true;break;}
+                for(const auto& c:mobs)if(c.health>0&&distance(p,c.p)<2.f){near=true;break;}
+                if(near)continue;
+                int kind=int(mobs.size())%2;
+                mobs.push_back({p,p,p,75.f+20*kind,0,0,kind,(int(mobs.size())/2+district)%4});
+                break;
+            }
+        }
+    }
     const bool alarm=mode==Mode::Raid||mode==Mode::Boarding;
     if(mode==Mode::Raid)raidTime+=dt;
     if(alarm){
@@ -567,7 +622,7 @@ void World::update(float dt, Vec input, bool run) {
         Vec goal=c.memory>0?c.target:(c.searchTime>0?
             Vec{c.searchAnchor.x+std::sin(time*2.f+c.home.x)*1.8f,c.searchAnchor.z+std::cos(time*2.f+c.home.z)*1.8f}:
             Vec{c.home.x+std::sin(time*.24f+c.home.z)*2,c.home.z+std::cos(time*.21f+c.home.x)*2});
-        float step=dt*(c.memory>0?(c.kind==0?2.2f:1.65f):(c.searchTime>0?1.1f:.65f));
+        float step=dt*(c.memory>0?(c.kind==0?2.2f:1.65f):(c.searchTime>0?1.1f:.65f))*(alarm?1.6f:1.f);
         Vec waypoint=goal;
         bool usingFlow=false;
         if(alarm&&d>3.f&&!alarmFlow.empty()){
@@ -673,7 +728,7 @@ bool World::load(std::istream& in) {
     for(auto& d:restored.districts){
         int repaired=0;size_t caches=0,drops=0,furniture=0,creatures=0;
         if(!(data>>repaired>>caches>>drops>>furniture>>creatures)||caches>1000||drops>1000
-           ||furniture!=d.furniture.size()||creatures!=d.creatures.size())return false;
+           ||furniture!=d.furniture.size()||creatures<d.creatures.size()||creatures>500)return false;
         d.repaired=repaired!=0;d.caches.clear();d.drops.clear();
         for(size_t n=0;n<caches;++n){Cache c{};int item=0,taken=0;
             if(!(data>>c.p.x>>c.p.z>>item>>c.count>>taken)||!validPoint(c.p)||item<0||item>=ItemCount||c.count<0||c.count>100000)return false;
@@ -689,6 +744,7 @@ bool World::load(std::istream& in) {
                 f.contents.push_back({static_cast<Item>(item),count});}
             for(size_t n=0;n<equipment;++n){int gear=0;if(!(data>>gear)||gear<0||gear>=GearCount)return false;f.equipment.push_back(gear);}
         }
+        d.creatures.resize(creatures);
         for(auto& c:d.creatures){
             if(!(data>>c.p.x>>c.p.z>>c.home.x>>c.home.z>>c.target.x>>c.target.z
                  >>c.health>>c.memory>>c.bite>>c.kind>>c.variant>>c.indoorPursuitBuilding
@@ -758,18 +814,45 @@ int RunTests() {
         for(const auto& f:world.districts[0].furniture){out<<'|';for(const auto& loot:f.contents)out<<int(loot.item)<<','<<loot.count<<';';}
         return out.str();};
     check(indoorSupplies(w)==indoorSupplies(repeat)&&indoorSupplies(w)!=indoorSupplies(alternate),"container contents reroll with a different seed");
-    bool spawnRules=true;for(unsigned int sampleSeed=1;sampleSeed<=12;++sampleSeed){World sample;sample.reset(sampleSeed);
+    bool spawnRules=true,creatureSpawns=true;for(unsigned int sampleSeed=1;sampleSeed<=12;++sampleSeed){World sample;sample.reset(sampleSeed);
         const auto& area=sample.districts[0];int salvageScrap=0;
         spawnRules=spawnRules&&area.caches.size()==17&&area.drops.size()==4;
         for(const auto& c:area.caches){spawnRules=spawnRules&&!sample.blocked(0,c.p,.28f);if(c.item==Scrap)salvageScrap+=c.count;}
         for(const auto& drop:area.drops)spawnRules=spawnRules&&!sample.blocked(0,drop.p,.28f)&&drop.gear!=Speargun&&drop.gear!=HeavySpeargun;
         for(const auto& f:area.furniture)for(int gear:f.equipment)spawnRules=spawnRules&&gear!=Speargun&&gear!=HeavySpeargun;
+        creatureSpawns=creatureSpawns&&area.creatures.size()==36;
+        for(size_t n=0;n<area.creatures.size();++n){const Vec p=area.creatures[n].p;
+            creatureSpawns=creatureSpawns&&!sample.blocked(0,p,.35f);
+            for(const auto& b:area.buildings)creatureSpawns=creatureSpawns&&!(p.x>b.x-1.f&&p.x<b.x+b.w+1.f&&p.z>b.z-1.f&&p.z<b.z+b.d+1.f);
+            for(size_t previous=0;previous<n;++previous)creatureSpawns=creatureSpawns&&distance(p,area.creatures[previous].p)>=1.5f;}
         for(int i=0;i<3;++i){Vec relay=sample.districts[i].relay;
             spawnRules=spawnRules&&!sample.blocked(0,relay,1.f)&&onVillageRoad(relay.x,relay.z,2.5f)&&distance(relay,SHELTER)>12;
             for(int j=0;j<i;++j)spawnRules=spawnRules&&distance(relay,sample.districts[j].relay)>24;}
         spawnRules=spawnRules&&salvageScrap>=9;
     }
     check(spawnRules,"random seeds keep outdoor loot reachable and enough scrap for three relays");
+    check(creatureSpawns,"random seeds place every creature clear of walls and buildings");
+    {World growing;growing.reset(12345);growing.mode=Mode::Playing;growing.time=14.99f;
+        growing.viewCenter=growing.player;growing.viewZoom=9;growing.viewAspect=1.6f;
+        size_t before=growing.districts[0].creatures.size();growing.update(.02f,{0,0},false);
+        check(growing.districts[0].creatures.size()==before+1,"time adds one creature outside the camera");
+        if(growing.districts[0].creatures.size()>before){Vec p=growing.districts[0].creatures.back().p;
+            float dx=p.x-growing.viewCenter.x,dz=p.z-growing.viewCenter.z;
+            check(!growing.blocked(0,p,.4f)&&distance(p,growing.player)>=18.f&&
+                (std::abs((dx-dz)*.7071068f)>growing.viewZoom*growing.viewAspect+4.f||
+                 std::abs((dx+dz)*.4082483f)>growing.viewZoom+4.f),"new creature is offscreen on clear ground");
+            std::stringstream saved;check(growing.save(saved),"reinforced village can be saved");
+            World loaded;check(loaded.load(saved)&&loaded.districts[0].creatures.size()==before+1,"new creatures survive loading");}
+    }
+    {World normal,raid;normal.reset(12345);raid.reset(12345);
+        normal.mode=Mode::Playing;raid.mode=Mode::Raid;
+        normal.time=raid.time=7.99f;
+        normal.viewCenter=raid.viewCenter=normal.player;
+        normal.viewZoom=raid.viewZoom=9.f;normal.viewAspect=raid.viewAspect=1.6f;
+        size_t before=normal.districts[0].creatures.size();
+        normal.update(.02f,{0,0},false);raid.update(.02f,{0,0},false);
+        check(normal.districts[0].creatures.size()==before&&raid.districts[0].creatures.size()==before+1,
+            "raid reinforcement interval is eight seconds instead of fifteen");}
     check(w.blocked(0,{9,10})&&!w.blocked(0,{15,17}),"solid wall and open doorway");
     check(w.blocked(0,{-1,80})&&w.blocked(0,{WORLD_SIZE+1.f,80}),"outer sea remains impassable");
     check(!w.visible({8,10},{11,10}),"walls block sight and attacks");
@@ -838,6 +921,14 @@ int RunTests() {
     w.startShelterRaid(true);check(w.mode==Mode::Raid&&w.raidTime==0,"raid shortcut does not restart an active raid");
     w.reset(12345);w.mode=Mode::Playing;for(auto& d:w.districts)d.repaired=true;w.interact();
     check(w.mode==Mode::Raid&&w.raidTime==0,"three relays start the shelter raid");
+    {World normal,raid;normal.reset(12345);raid.reset(12345);
+        normal.mode=Mode::Playing;raid.mode=Mode::Raid;
+        normal.player=raid.player={25,21};Vec start{20,21};
+        normal.districts[0].creatures={{{20,21},{20,21},{25,21},75,5,0,0}};
+        raid.districts[0].creatures=normal.districts[0].creatures;
+        normal.update(.05f,{0,0},false);raid.update(.05f,{0,0},false);
+        check(distance(start,raid.districts[0].creatures[0].p)>distance(start,normal.districts[0].creatures[0].p)*1.4f,
+            "raid creatures move faster than normal pursuers");}
     check(w.blocked(0,{-2.7f,29.f},.28f),"boat deck remains outside the normal world boundary");
     w.invincible=true;std::size_t beforeRaid=w.districts[0].creatures.size();w.update(.05f,{0,0},false);
     bool allChase=true;for(const auto& creature:w.districts[0].creatures)if(creature.health>0)allChase=allChase&&creature.memory>0;
