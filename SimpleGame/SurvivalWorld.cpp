@@ -30,6 +30,17 @@ bool nearBounds(Vec p,float x,float z,float w,float depth,float xMargin,float ne
     return p.x>x-xMargin&&p.x<x+w+xMargin&&p.z>z-nearZMargin&&p.z<z+depth+farZMargin;
 }
 bool activeMode(Mode mode){return mode==Mode::Playing||mode==Mode::Raid||mode==Mode::Boarding;}
+unsigned int creatureSignature(Vec home,unsigned int seed){
+    unsigned int value=seed^unsigned(int(home.x*2.f)*73856093u)^unsigned(int(home.z*2.f)*19349663u);
+    value^=value>>16;value*=0x7feb352du;value^=value>>15;value*=0x846ca68bu;
+    return value^(value>>16);
+}
+float chaseSpeed(Vec home,unsigned int seed){return 1.65f+1.85f*float(creatureSignature(home,seed)&0xffffu)/65535.f;}
+bool onCamera(Vec p,Vec center,float zoom,float aspect,float margin=4.f){
+    float dx=p.x-center.x,dz=p.z-center.z;
+    return std::abs((dx-dz)*.7071068f)<=zoom*aspect+margin&&
+        std::abs((dx+dz)*.4082483f)<=zoom+margin;
+}
 void building(District& d,float x,float z,float w,float depth,float h,const char* name,int style,BuildingKind type) {
     int variant=static_cast<int>(d.buildings.size());
     const int rows=(depth>=14&&(w>=15||depth>=17))?3:2;
@@ -561,10 +572,7 @@ void World::update(float dt, Vec input, bool run) {
             std::mt19937 spawnRng(worldSeed^unsigned(int(time/spawnInterval)*0x9e3779b9u));
             std::uniform_int_distribution<int> cell(2,WORLD_SIZE-3);
             for(int attempt=0;attempt<300;++attempt){Vec p{cell(spawnRng)+.5f,cell(spawnRng)+.5f};
-                float dx=p.x-viewCenter.x,dz=p.z-viewCenter.z;
-                bool offscreen=std::abs((dx-dz)*.7071068f)>viewZoom*viewAspect+4.f||
-                    std::abs((dx+dz)*.4082483f)>viewZoom+4.f;
-                if(!offscreen||distance(p,player)<18.f||distance(p,player)>65.f||blocked(district,p,.4f))continue;
+                if(onCamera(p,viewCenter,viewZoom,viewAspect)||distance(p,player)<18.f||distance(p,player)>65.f||blocked(district,p,.4f))continue;
                 int index=int(p.z)*WORLD_SIZE+int(p.x);
                 if(index<0||index>=int(alarmWalkable.size())||!alarmWalkable[index])continue;
                 bool near=false;for(const auto& b:districts[district].buildings)
@@ -645,10 +653,20 @@ void World::update(float dt, Vec input, bool run) {
         Vec goal=c.memory>0?c.target:(c.searchTime>0?
             Vec{c.searchAnchor.x+std::sin(time*2.f+c.home.x)*1.8f,c.searchAnchor.z+std::cos(time*2.f+c.home.z)*1.8f}:
             Vec{c.home.x+std::sin(time*.24f+c.home.z)*2,c.home.z+std::cos(time*.21f+c.home.x)*2});
-        float step=dt*(c.memory>0?(c.kind==0?2.2f:1.65f):(c.searchTime>0?1.1f:.65f))*(alarm?1.6f:1.f);
+        if(c.memory>0&&!lured&&d>2.4f&&d<14.f&&currentBuilding<0&&c.indoorPursuitBuilding<0){
+            float directionX=c.target.x-c.home.x,directionZ=c.target.z-c.home.z;
+            float length=std::hypot(directionX,directionZ);
+            if(length>.1f){
+                int lane=int((creatureSignature(c.home,worldSeed)>>16)%5u)-2;
+                Vec flank{c.target.x-directionZ/length*lane*1.25f,c.target.z+directionX/length*lane*1.25f};
+                if(!blocked(district,flank,.3f))goal=flank;
+            }
+        }
+        bool distantRaidPursuer=alarm&&!onCamera(c.p,viewCenter,viewZoom,viewAspect);
+        float step=dt*(c.memory>0?chaseSpeed(c.home,worldSeed):(c.searchTime>0?1.1f:.65f))*(distantRaidPursuer?1.6f:1.f);
         Vec waypoint=goal;
         bool usingFlow=false;
-        if(alarm&&!lured&&d>3.f&&!alarmFlow.empty()){
+        if(alarm&&!lured&&d>14.f&&!alarmFlow.empty()){
             int x=static_cast<int>(c.p.x),z=static_cast<int>(c.p.z);
             if(x>=1&&z>=1&&x<WORLD_SIZE-1&&z<WORLD_SIZE-1){
                 int here=z*WORLD_SIZE+x,best=alarmFlow[here],bx=x,bz=z;
@@ -967,9 +985,16 @@ int RunTests() {
         normal.player=raid.player={25,21};Vec start{20,21};
         normal.districts[0].creatures={{{20,21},{20,21},{25,21},75,5,0,0}};
         raid.districts[0].creatures=normal.districts[0].creatures;
+        normal.viewCenter=raid.viewCenter={60,60};
         normal.update(.05f,{0,0},false);raid.update(.05f,{0,0},false);
         check(distance(start,raid.districts[0].creatures[0].p)>distance(start,normal.districts[0].creatures[0].p)*1.4f,
-            "raid creatures move faster than normal pursuers");}
+            "offscreen raid creatures move faster than normal pursuers");
+        normal.districts[0].creatures[0].p=raid.districts[0].creatures[0].p=start;
+        normal.viewCenter=raid.viewCenter={25,21};
+        normal.update(.05f,{0,0},false);raid.update(.05f,{0,0},false);
+        check(std::abs(distance(start,raid.districts[0].creatures[0].p)-
+                       distance(start,normal.districts[0].creatures[0].p))<.001f,
+            "onscreen raid creatures return to their normal chase speed");}
     check(w.blocked(0,{-2.7f,29.f},.28f),"boat deck remains outside the normal world boundary");
     w.invincible=true;std::size_t beforeRaid=w.districts[0].creatures.size();w.update(.05f,{0,0},false);
     bool allChase=true;for(const auto& creature:w.districts[0].creatures)if(creature.health>0)allChase=allChase&&creature.memory>0;
@@ -1065,6 +1090,26 @@ int RunTests() {
     {bool seen[2][4]={};for(const auto& c:w.districts[0].creatures)seen[c.kind][c.variant]=true;
         for(int kind=0;kind<2;++kind)for(int v=0;v<4;++v)variations=variations&&seen[kind][v];}
     check(variations,"both creature families spawn all four stable variants");
+    {float slowest=10.f,fastest=0.f;bool left=false,right=false;
+        for(const auto& c:w.districts[0].creatures){float speed=chaseSpeed(c.home,w.worldSeed);
+            slowest=std::min(slowest,speed);fastest=std::max(fastest,speed);
+            int lane=int((creatureSignature(c.home,w.worldSeed)>>16)%5u)-2;
+            left=left||lane<0;right=right||lane>0;}
+        check(slowest>=1.65f&&fastest<=3.5f&&fastest-slowest>1.f,
+            "creatures have stable varied chase speeds from 1.65 to 3.5");
+        check(left&&right,"creatures receive lanes on both sides of the player");}
+    {World flank;flank.reset(12345);flank.mode=Mode::Playing;flank.player={25,21};flank.lamp=true;
+        Vec leftHome{},rightHome{};bool foundLeft=false,foundRight=false;
+        for(int z=19;z<=23;++z)for(int x=8;x<=17;++x){Vec home{float(x),float(z)};
+            int lane=int((creatureSignature(home,flank.worldSeed)>>16)%5u)-2;
+            if(lane==-2&&!foundLeft){leftHome=home;foundLeft=true;}
+            if(lane==2&&!foundRight){rightHome=home;foundRight=true;}}
+        auto& mobs=flank.districts[0].creatures;mobs.clear();
+        mobs.push_back({{20,21},leftHome,{25,21},75,5,0,0});
+        mobs.push_back({{20,21},rightHome,{25,21},75,5,0,0});
+        flank.update(.05f,{0,0},false);
+        check(foundLeft&&foundRight&&mobs[0].p.z!=mobs[1].p.z,
+            "nearby pursuers spread toward opposite sides instead of one line");}
     w.reset(12345);w.mode=Mode::Inventory;
     w.equip(Axe);check(w.equipped[MeleeSlot]==Pipe,"unowned gear cannot be equipped");
     w.gearBag.fill(1);w.equip(Axe);w.equip(HeavySpeargun);
